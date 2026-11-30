@@ -5,15 +5,21 @@ Sesuai Rubrik Penilaian Proyek Pemrograman Berbasis Platform (PBP) Fasilkom UI
 
 import io
 from PIL import Image
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django.utils import timezone
 from datetime import timedelta
+from decimal import Decimal
+from tempfile import TemporaryDirectory
+
+from rest_framework.test import APIClient, APITestCase
+
 from barang.models import Kategori, Lokasi, Barang
 from categories.models import Category
+from locations.models import PickupLocation
 from transaksi.models import Pesanan, Ulasan
 
 User = get_user_model()
@@ -239,6 +245,225 @@ class BarangAPITest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'application/xml')
         self.assertContains(response, "<django-objects")
+
+
+class BarangMobileAPITest(APITestCase):
+    @classmethod
+    def setUpClass(cls):
+        media = TemporaryDirectory()
+        cls.addClassCleanup(media.cleanup)
+        settings = override_settings(MEDIA_ROOT=media.name)
+        settings.enable()
+        cls.addClassCleanup(settings.disable)
+        super().setUpClass()
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(username='barang-mobile-owner')
+        cls.other = User.objects.create_user(username='barang-mobile-other')
+        cls.category = Category.objects.create(name='Buku')
+        cls.location = Lokasi.objects.create(nama_area='Pocin', short_label='Pocin', patokan='Stasiun')
+        cls.pickup = PickupLocation.objects.create(
+            owner=cls.owner, label='Kos', address='Kukusan',
+            latitude=Decimal('-6.36'), longitude=Decimal('106.83'),
+        )
+        cls.item = Barang.objects.create(
+            pemilik=cls.owner, nama_barang='Alat tulis', deskripsi='Kondisi baik.',
+            kategori=cls.category, lokasi=cls.location, foto_utama=generate_test_image(),
+            jenis_penawaran='gratis', status_penawaran='nonaktif',
+        )
+
+    def setUp(self):
+        self.list_url = reverse('barang:api_barang')
+        self.detail_url = reverse('barang:api_detail_barang', args=[self.item.pk])
+        self.choices_url = reverse('barang:api_pilihan_barang')
+
+    def create_payload(self, **changes):
+        return {
+            'nama_barang': 'Buku kuliah', 'deskripsi': 'Buku dalam kondisi baik.',
+            'kategori': self.category.pk, 'jenis_penawaran': 'gratis',
+            'pickup_location': self.pickup.pk, 'foto_utama': generate_test_image(), **changes,
+        }
+
+    def add_order(self, status):
+        now = timezone.now()
+        return Pesanan.objects.create(
+            barang=self.item, pemilik=self.owner, peminjam=self.other,
+            mulai=now, selesai=now + timedelta(days=1), durasi=1,
+            nama_barang=self.item.nama_barang, status=status,
+        )
+
+    def test_anonymous_is_denied(self):
+        for url in (self.list_url, self.detail_url, self.choices_url):
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(self.list_url, {}, format='multipart').status_code, 403)
+        self.assertEqual(self.client.patch(self.detail_url, {}, format='multipart').status_code, 403)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 403)
+
+    def test_other_account_cannot_see_or_mutate_item(self):
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(self.list_url).json(), [])
+        self.assertEqual(self.client.get(self.detail_url).status_code, 404)
+        self.assertEqual(self.client.patch(self.detail_url, {'nama_barang': 'Changed'}).status_code, 404)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 404)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.nama_barang, 'Alat tulis')
+
+    def test_list_contract_ordering_and_category_choices(self):
+        self.client.force_login(self.owner)
+        created = self.client.post(self.list_url, self.create_payload(), format='multipart')
+        self.assertEqual(created.status_code, 201, created.data)
+        latest, older = self.client.get(self.list_url).json()
+        self.assertEqual(latest['id'], created.json()['id'])
+        self.assertEqual(older, self.client.get(self.detail_url).json())
+        self.assertEqual(older['id'], self.item.pk)
+        self.assertEqual(older['status_penawaran'], 'nonaktif')
+        self.assertEqual(older['kategori'], self.category.pk)
+        self.assertEqual(older['kategori_nama'], 'Buku')
+        self.assertEqual(older['lokasi'], self.location.pk)
+        self.assertEqual(older['lokasi_label'], 'Pocin')
+        self.assertTrue(older['foto_utama'].startswith('/media/'))
+        choices = self.client.get(self.choices_url).json()
+        self.assertIn({'id': self.category.pk, 'nama': 'Buku'}, choices)
+        self.assertEqual({row['id'] for row in choices}, set(Category.objects.values_list('id', flat=True)))
+
+    def test_create_uses_session_owner_and_saved_location_snapshot(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            self.list_url, self.create_payload(nama_barang='<b>Buku kuliah</b>', tarif_per_hari=500),
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        data = response.json()
+        self.assertEqual(data['nama_barang'], 'Buku kuliah')
+        self.assertEqual(data['tarif_per_hari'], 0)
+        self.assertEqual(data['status_penawaran'], 'aktif')
+        item = Barang.objects.get(pk=data['id'])
+        self.assertEqual(item.pemilik, self.owner)
+        self.assertTrue(item.lokasi.is_pickup_snapshot)
+        self.assertEqual(item.lokasi.owner, self.owner)
+        self.assertEqual(item.lokasi.latitude, self.pickup.latitude)
+
+    def test_create_validation_has_field_errors(self):
+        self.client.force_login(self.owner)
+        for changes, field in [
+            ({'foto_utama': ''}, 'foto_utama'),
+            ({'jenis_penawaran': 'sewa', 'tarif_per_hari': 0}, 'tarif_per_hari'),
+            ({'kategori': 999}, 'kategori'),
+            ({'pickup_location': ''}, 'pickup_location'),
+            ({'pickup_latitude': '-6.36'}, 'pickup_location'),
+            ({'pemilik': self.other.pk}, 'pemilik'),
+        ]:
+            with self.subTest(field=field, changes=changes):
+                response = self.client.post(self.list_url, self.create_payload(**changes), format='multipart')
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()['errors'])
+        payload = self.create_payload()
+        del payload['foto_utama']
+        missing_photo = self.client.post(self.list_url, payload, format='multipart')
+        self.assertIn('foto_utama', missing_photo.json()['errors'])
+        self.assertEqual(Barang.objects.count(), 1)
+
+    def test_invalid_image_format_and_size(self):
+        self.client.force_login(self.owner)
+        photo = generate_test_image()
+        content = photo.read()
+        for upload in (
+            SimpleUploadedFile('foto.png', b'bukan gambar', content_type='image/png'),
+            SimpleUploadedFile('foto.png', content + b'\x00' * (5 * 1024 * 1024), content_type='image/png'),
+        ):
+            with self.subTest(size=upload.size):
+                response = self.client.post(
+                    self.list_url, self.create_payload(foto_utama=upload), format='multipart',
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('foto_utama', response.json()['errors'])
+
+    def test_rejects_pickup_owned_by_another_account_or_disabled(self):
+        other_pickup = PickupLocation.objects.create(
+            owner=self.other, label='Titik lain', address='Depok', latitude=-6.38, longitude=106.84,
+        )
+        self.client.force_login(self.owner)
+        self.pickup.is_active = False
+        self.pickup.save(update_fields=['is_active'])
+        for pickup in (self.pickup, other_pickup):
+            with self.subTest(pickup=pickup.pk):
+                response = self.client.post(
+                    self.list_url, self.create_payload(pickup_location=pickup.pk), format='multipart',
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('pickup_location', response.json()['errors'])
+
+    def test_patch_preserves_missing_fields_and_validates_explicit_empty_values(self):
+        self.client.force_login(self.owner)
+        invalid = self.client.patch(self.detail_url, {'nama_barang': ''}, format='multipart')
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn('nama_barang', invalid.json()['errors'])
+        response = self.client.patch(
+            self.detail_url, {'nama_barang': 'Pulpen', 'status_penawaran': 'aktif'}, format='multipart',
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.json()
+        self.assertEqual(data['nama_barang'], 'Pulpen')
+        self.assertEqual(data['status_penawaran'], 'aktif')
+        self.assertEqual(data['deskripsi'], self.item.deskripsi)
+        self.assertEqual(data['foto_utama'], self.item.foto_utama.url)
+        self.assertEqual(data['lokasi'], self.item.lokasi_id)
+
+    def test_patch_changes_pickup_and_photo_without_changing_saved_location(self):
+        self.client.force_login(self.owner)
+        response = self.client.patch(
+            self.detail_url,
+            {'pickup_location': self.pickup.pk, 'foto_utama': generate_test_image()},
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.json()
+        self.assertNotEqual(data['lokasi'], self.location.pk)
+        self.assertNotEqual(data['foto_utama'], self.item.foto_utama.url)
+        self.location.refresh_from_db()
+        self.pickup.refresh_from_db()
+        self.assertEqual(self.location.short_label, 'Pocin')
+        self.assertEqual(self.pickup.label, 'Kos')
+        self.assertEqual(Lokasi.objects.get(pk=data['lokasi']).latitude, self.pickup.latitude)
+
+    def test_conflicts_follow_order_rules(self):
+        self.client.force_login(self.owner)
+        order = self.add_order(Pesanan.Status.DRAFT)
+        detail = self.client.get(self.detail_url).json()
+        self.assertTrue(detail['bisa_edit'])
+        self.assertFalse(detail['bisa_hapus'])
+        conflict = self.client.delete(self.detail_url)
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()['code'], 'ada_riwayat_pesanan')
+        order.status = Pesanan.Status.CONFIRMED
+        order.save(update_fields=['status'])
+        self.assertFalse(self.client.get(self.detail_url).json()['bisa_edit'])
+        conflict = self.client.patch(self.detail_url, {'nama_barang': 'Pulpen'}, format='multipart')
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()['code'], 'barang_terkunci')
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.nama_barang, 'Alat tulis')
+
+    def test_delete_without_history(self):
+        self.client.force_login(self.owner)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b'')
+        self.assertEqual(self.client.get(self.detail_url).status_code, 404)
+        self.assertEqual(self.client.get(self.list_url).json(), [])
+
+    def test_session_writes_require_csrf(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+        client.get(reverse('accounts:api_me'))
+        self.assertEqual(client.post(self.list_url, {}, format='multipart').status_code, 403)
+        self.assertEqual(client.patch(self.detail_url, {}, format='multipart').status_code, 403)
+        self.assertEqual(client.delete(self.detail_url).status_code, 403)
+        client.credentials(HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value)
+        self.assertEqual(client.post(self.list_url, self.create_payload(), format='multipart').status_code, 201)
+        self.assertEqual(client.patch(self.detail_url, {'nama_barang': 'Pulpen'}, format='multipart').status_code, 200)
+        self.assertEqual(client.delete(self.detail_url).status_code, 204)
 
 
 class KatalogBerandaTest(TestCase):

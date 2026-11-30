@@ -32,4 +32,6 @@ urlpatterns = [
 
     # DRF API Endpoint – Flutter/Mobile Integration (Fauzan Taqiy Santosa)
     path('api/', views.api_daftar_barang, name='api_barang'),
+    path('api/pilihan/', views.api_pilihan_barang, name='api_pilihan_barang'),
+    path('api/<int:pk>/', views.api_detail_barang, name='api_detail_barang'),
 ]
