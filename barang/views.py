@@ -17,10 +17,19 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET
 from django.views.decorators.cache import never_cache
 from django.conf import settings
-from django.db.models import Q, F
+from django.db.models import Q, F, Exists, OuterRef
+from django.db.models.deletion import ProtectedError
 from django.db import transaction
+from rest_framework import status
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.decorators import api_view, authentication_classes, parser_classes, permission_classes
+from rest_framework.exceptions import ValidationError as ApiValidationError
+from rest_framework.parsers import MultiPartParser
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 import urllib.parse
 import math
+from .serializers import BarangSerializer, BarangWriteSerializer
 from .models import Barang, Kategori, Lokasi
 from categories.models import Category
 from transaksi.models import Pesanan
@@ -454,3 +463,77 @@ def detail_barang(request, pk):
         'has_paid': has_paid,
     }
     return render(request, 'barang/detail.html', context)
+
+
+def _barang_api_queryset(owner):
+    orders = Pesanan.objects.filter(barang_id=OuterRef('pk'))
+    return Barang.objects.filter(pemilik=owner).select_related('kategori', 'lokasi').annotate(
+        bisa_edit=~Exists(orders.filter(status=Pesanan.Status.CONFIRMED)),
+        bisa_hapus=~Exists(orders),
+    ).order_by('-created_at', '-pk')
+
+
+def _simpan_barang_api(request, barang=None):
+    serializer = BarangWriteSerializer(barang, data=request.data, context={'owner': request.user})
+    try:
+        serializer.is_valid(raise_exception=True)
+        saved = serializer.save()
+    except ApiValidationError as exc:
+        return Response(
+            {'detail': 'Periksa kembali data barang.', 'errors': exc.detail},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    saved = _barang_api_queryset(request.user).get(pk=saved.pk)
+    return Response(
+        BarangSerializer(saved).data,
+        status=status.HTTP_201_CREATED if barang is None else status.HTTP_200_OK,
+    )
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([SessionAuthentication])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser])
+def api_daftar_barang(request):
+    if request.method == 'POST':
+        return _simpan_barang_api(request)
+    return Response(BarangSerializer(_barang_api_queryset(request.user), many=True).data)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@authentication_classes([SessionAuthentication])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser])
+def api_detail_barang(request, pk):
+    if request.method == 'GET':
+        barang = get_object_or_404(_barang_api_queryset(request.user), pk=pk)
+        return Response(BarangSerializer(barang).data)
+
+    with transaction.atomic():
+        barang = get_object_or_404(Barang.objects.select_for_update(), pk=pk, pemilik=request.user)
+        if request.method == 'PATCH':
+            if barang.transaksi_terkunci:
+                return Response(
+                    {'code': 'barang_terkunci', 'detail': 'Barang memiliki pesanan yang sudah dikonfirmasi.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            return _simpan_barang_api(request, barang)
+
+        try:
+            if barang.can_be_deleted():
+                barang.delete()
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except ProtectedError:
+            pass
+        return Response(
+            {'code': 'ada_riwayat_pesanan', 'detail': 'Barang sudah memiliki draft atau riwayat pesanan.'},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+
+@api_view(['GET'])
+@authentication_classes([SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def api_pilihan_barang(request):
+    categories = Category.objects.order_by('name').values('id', nama=F('name'))
+    return Response(list(categories))
