@@ -24,17 +24,19 @@ from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, authentication_classes, parser_classes, permission_classes
 from rest_framework.exceptions import ValidationError as ApiValidationError
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 import urllib.parse
 import math
-from .serializers import BarangSerializer, BarangWriteSerializer
+from .serializers import BarangSerializer, BarangWriteSerializer, CatalogDetailSerializer, CatalogItemSerializer
 from .models import Barang, Kategori, Lokasi
 from categories.models import Category
 from transaksi.models import Pesanan
 from .forms import BarangForm, BarangEditForm
-from .services import save_item_with_pickup, visible_item_locations
+from .services import public_catalog, save_item_with_pickup, visible_item_locations
 from locations.services import nearby_items, pickup_context
 
 
@@ -463,6 +465,25 @@ def detail_barang(request, pk):
         'has_paid': has_paid,
     }
     return render(request, 'barang/detail.html', context)
+
+
+class CatalogPagination(PageNumberPagination):
+    page_size = 20
+
+
+class PublicCatalogList(ListAPIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    queryset = public_catalog()
+    serializer_class = CatalogItemSerializer
+    pagination_class = CatalogPagination
+
+
+class PublicCatalogDetail(RetrieveAPIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    queryset = public_catalog()
+    serializer_class = CatalogDetailSerializer
 
 
 def _barang_api_queryset(owner):

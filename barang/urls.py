@@ -11,6 +11,8 @@ from . import views
 app_name = 'barang'
 
 urlpatterns = [
+    path('api/katalog/', views.PublicCatalogList.as_view(), name='api_katalog'),
+    path('api/katalog/<int:pk>/', views.PublicCatalogDetail.as_view(), name='api_katalog_detail'),
     path('api/terdekat/', views.barang_terdekat, name='nearby'),
     # Dashboard Inventaris Barang Saya (Fauzan Taqiy Santosa)
     path('saya/', views.dashboard_barang_saya, name='dashboard'),

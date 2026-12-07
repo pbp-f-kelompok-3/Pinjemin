@@ -3,7 +3,7 @@ from django.conf import settings
 from django.shortcuts import render
 from django.views.static import serve as serve_media_file
 
-from barang.models import Barang
+from barang.services import public_catalog
 from categories.models import Category
 
 
@@ -22,9 +22,7 @@ def home(request):
     max_price = request.GET.get("max_price", "").strip()
     sort = request.GET.get("sort", "terbaru").strip()
 
-    items = Barang.objects.filter(status_penawaran='aktif', pemilik__is_active=True).select_related(
-        'kategori', 'lokasi', 'pemilik', 'pemilik__profile'
-    )
+    items = public_catalog().select_related('lokasi', 'pemilik', 'pemilik__profile')
     if q:
         items = items.filter(
             Q(nama_barang__icontains=q) |
@@ -65,18 +63,17 @@ def home(request):
 
     # Sorting options
     if sort == 'nama_asc':
-        items = items.order_by('nama_barang')
+        items = items.order_by('nama_barang', '-pk')
     elif sort == 'nama_desc':
-        items = items.order_by('-nama_barang')
+        items = items.order_by('-nama_barang', '-pk')
     elif sort == 'harga_asc':
-        items = items.order_by('tarif_per_hari', '-created_at')
+        items = items.order_by('tarif_per_hari', '-created_at', '-pk')
     elif sort == 'harga_desc':
-        items = items.order_by('-tarif_per_hari', '-created_at')
+        items = items.order_by('-tarif_per_hari', '-created_at', '-pk')
     elif sort == 'sering_dipinjam':
-        items = items.order_by('-dilihat_count', '-created_at')
+        items = items.order_by('-dilihat_count', '-created_at', '-pk')
     else:
         sort = 'terbaru'
-        items = items.order_by('-created_at')
 
     context = {
         "categories": categories,

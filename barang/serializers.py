@@ -7,11 +7,45 @@
 
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import UploadedFile
+from django.utils.text import Truncator
 from rest_framework import serializers
 
 from .forms import BarangEditForm, BarangForm
 from .models import Barang
 from .services import save_item_with_pickup
+
+
+class CatalogCategorySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    nama = serializers.CharField(source='name')
+
+
+class CatalogItemSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    nama = serializers.CharField(source='nama_barang')
+    deskripsi_ringkas = serializers.SerializerMethodField()
+    kategori = CatalogCategorySerializer()
+    jenis_penawaran = serializers.CharField()
+    tarif_per_hari = serializers.IntegerField()
+    foto_url = serializers.SerializerMethodField()
+    ketersediaan = serializers.SerializerMethodField()
+
+    def get_deskripsi_ringkas(self, item):
+        return Truncator(item.deskripsi).chars(140)
+
+    def get_foto_url(self, item):
+        if item.foto_utama:
+            url = item.foto_utama.url
+            if url.startswith('/') and not url.startswith('//') and '\\' not in url:
+                return url
+        return None
+
+    def get_ketersediaan(self, item):
+        return 'sedang_dipinjam' if item.is_sedang_dipinjam else 'tersedia'
+
+
+class CatalogDetailSerializer(CatalogItemSerializer):
+    deskripsi = serializers.CharField()
 
 
 class BarangSerializer(serializers.ModelSerializer):
