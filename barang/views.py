@@ -31,12 +31,16 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 import urllib.parse
 import math
-from .serializers import BarangSerializer, BarangWriteSerializer, CatalogDetailSerializer, CatalogItemSerializer
+from .serializers import (
+    BarangSerializer, BarangWriteSerializer, CatalogCategorySerializer, CatalogDetailSerializer, CatalogItemSerializer,
+)
 from .models import Barang, Kategori, Lokasi
 from categories.models import Category
 from transaksi.models import Pesanan
 from .forms import BarangForm, BarangEditForm
-from .services import public_catalog, save_item_with_pickup, visible_item_locations
+from .services import (
+    filter_public_catalog, parse_catalog_filters, public_catalog, save_item_with_pickup, visible_item_locations,
+)
 from locations.services import nearby_items, pickup_context
 
 
@@ -474,9 +478,27 @@ class CatalogPagination(PageNumberPagination):
 class PublicCatalogList(ListAPIView):
     authentication_classes = []
     permission_classes = [AllowAny]
-    queryset = public_catalog()
     serializer_class = CatalogItemSerializer
     pagination_class = CatalogPagination
+
+    def get_queryset(self):
+        filters, errors = parse_catalog_filters(self.request.query_params)
+        if errors:
+            raise ApiValidationError({key: [message] for key, message in errors.items()})
+        return filter_public_catalog(**filters)
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response['X-Catalog-Filters'] = '1'
+        return response
+
+
+class PublicCatalogCategories(ListAPIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    queryset = Category.objects.order_by('name', 'pk')
+    serializer_class = CatalogCategorySerializer
+    pagination_class = None
 
 
 class PublicCatalogDetail(RetrieveAPIView):
@@ -484,6 +506,24 @@ class PublicCatalogDetail(RetrieveAPIView):
     permission_classes = [AllowAny]
     queryset = public_catalog()
     serializer_class = CatalogDetailSerializer
+
+
+@never_cache
+@api_view(['GET'])
+@authentication_classes([SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def catalog_action_context(request, pk):
+    item = get_object_or_404(public_catalog().select_related('pemilik__profile'), pk=pk)
+    is_owner = item.pemilik_id == request.user.pk
+    profile = getattr(item.pemilik, 'profile', None)
+    profile_path = None
+    if profile and profile.is_onboarded and not profile.is_deactivated:
+        profile_path = reverse('accounts:profile_public', kwargs={'pk': profile.pk})
+    return Response({
+        'is_owner': is_owner,
+        'can_open_schedule_preview': not is_owner and not item.is_sedang_dipinjam,
+        'profile_path': profile_path,
+    })
 
 
 def _barang_api_queryset(owner):
