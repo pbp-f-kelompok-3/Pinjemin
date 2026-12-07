@@ -162,6 +162,8 @@ class Barang(models.Model):
 
     @property
     def is_sedang_dipinjam(self):
+        if hasattr(self, 'catalog_borrowed'):
+            return self.catalog_borrowed
         return self.daftar_pesanan.filter(
             status='dikonfirmasi', diterima_at__isnull=False
         ).exists()

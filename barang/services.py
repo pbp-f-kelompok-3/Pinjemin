@@ -1,7 +1,18 @@
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
-from .models import Lokasi
+from transaksi.models import Pesanan
+from .models import Barang, Lokasi
+
+
+def public_catalog():
+    borrowed = Pesanan.objects.filter(
+        barang_id=OuterRef('pk'), status=Pesanan.Status.CONFIRMED, diterima_at__isnull=False,
+    )
+    return (Barang.objects.filter(status_penawaran='aktif', pemilik__is_active=True)
+            .select_related('kategori')
+            .annotate(catalog_borrowed=Exists(borrowed))
+            .order_by('-created_at', '-pk'))
 
 
 def visible_item_locations(user=None):

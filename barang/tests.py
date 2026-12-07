@@ -588,6 +588,118 @@ class KatalogBerandaTest(TestCase):
         self.assertEqual(response.context['current_sort'], 'harga_desc')
 
 
+class PublicCatalogAPITest(TestCase):
+    url = '/barang/api/katalog/'
+    fields = {'id', 'nama', 'deskripsi_ringkas', 'kategori', 'jenis_penawaran',
+              'tarif_per_hari', 'foto_url', 'ketersediaan'}
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(username='catalog-owner')
+        inactive = User.objects.create_user(username='inactive', is_active=False)
+        cls.borrower = User.objects.create_user(username='borrower')
+        cls.category = Category.objects.create(name='Kamera')
+        location = Lokasi.objects.create(nama_area='Private pickup', patokan='Private landmark')
+
+        def offer(name, **kwargs):
+            return Barang.objects.create(**{
+                'pemilik': cls.owner, 'nama_barang': name, 'foto_utama': 'barang/fotos/test.png',
+                'deskripsi': 'Kondisi sangat baik. ' * 20, 'kategori': cls.category,
+                'jenis_penawaran': 'sewa', 'tarif_per_hari': 15000, 'lokasi': location, **kwargs,
+            })
+
+        cls.rental = offer('Rental')
+        cls.free = offer('Free', jenis_penawaran='gratis')
+        Barang.objects.filter(pk=cls.free.pk).update(foto_utama='')
+        cls.disabled = offer('Disabled', status_penawaran='nonaktif')
+        cls.hidden = offer('Hidden', pemilik=inactive)
+
+    def detail_url(self, pk):
+        return f'{self.url}{pk}/'
+
+    def test_public_fields_and_values_match_database(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        rows = response.json()['results']
+        self.assertEqual({row['id'] for row in rows}, {self.free.pk, self.rental.pk})
+        for row in rows:
+            item = Barang.objects.get(pk=row['id'])
+            self.assertEqual(set(row), self.fields)
+            self.assertEqual(row['nama'], item.nama_barang)
+            self.assertEqual(row['kategori'], {'id': self.category.pk, 'nama': self.category.name})
+            self.assertEqual(row['jenis_penawaran'], item.jenis_penawaran)
+            self.assertIs(type(row['tarif_per_hari']), int)
+            self.assertEqual(row['tarif_per_hari'], item.tarif_per_hari)
+            self.assertEqual(row['foto_url'], '/media/barang/fotos/test.png' if item.foto_utama else None)
+            self.assertTrue(row['deskripsi_ringkas'].startswith('Kondisi sangat baik.'))
+            self.assertLess(len(row['deskripsi_ringkas']), len(item.deskripsi))
+            self.assertEqual(row['ketersediaan'], 'tersedia')
+            detail = self.client.get(self.detail_url(item.pk))
+            self.assertEqual(detail.status_code, 200)
+            self.assertEqual(detail.json(), {**row, 'deskripsi': item.deskripsi})
+
+    def test_hidden_offers_excluded_even_for_owner(self):
+        for signed_in in (False, True):
+            if signed_in:
+                self.client.force_login(self.owner)
+            ids = [r['id'] for r in self.client.get(self.url).json()['results']]
+            self.assertCountEqual(ids, [self.rental.pk, self.free.pk])
+            for pk in [self.disabled.pk, self.hidden.pk, 999999]:
+                self.assertEqual(self.client.get(self.detail_url(pk)).status_code, 404)
+
+    def test_availability_matches_received_confirmed_orders_only(self):
+        now = timezone.now()
+        order = Pesanan.objects.create(
+            pemilik=self.owner, peminjam=self.borrower, barang=self.rental,
+            mulai=now, selesai=now + timedelta(days=1), durasi=1,
+            nama_barang=self.rental.nama_barang, status=Pesanan.Status.CONFIRMED,
+        )
+        for status, received, expected in [
+            (Pesanan.Status.CONFIRMED, None, 'tersedia'),
+            (Pesanan.Status.CONFIRMED, now, 'sedang_dipinjam'),
+            (Pesanan.Status.COMPLETED, now, 'tersedia'),
+        ]:
+            Pesanan.objects.filter(pk=order.pk).update(status=status, diterima_at=received)
+            rows = self.client.get(self.url).json()['results']
+            row = next(r for r in rows if r['id'] == self.rental.pk)
+            self.assertEqual(row['ketersediaan'], expected)
+            detail = self.client.get(self.detail_url(self.rental.pk)).json()
+            self.assertEqual(detail['ketersediaan'], expected)
+            self.assertEqual(self.rental.is_sedang_dipinjam, expected == 'sedang_dipinjam')
+
+    def test_pagination_matches_home_and_bounds_query_count(self):
+        for i in range(21):
+            item = Barang.objects.get(pk=self.rental.pk)
+            item.pk = None
+            item.nama_barang = f'Kamera {i}'
+            item.save()
+        # Force ties, including across the page boundary.
+        Barang.objects.update(created_at=timezone.now())
+        web = self.client.get(reverse('home'))
+        expected = [item.pk for item in web.context['barang_list']]
+        self.assertEqual(expected, sorted(expected, reverse=True))
+        with self.assertNumQueries(2):  # count + one page including category and availability
+            first = self.client.get(self.url).json()
+        self.assertEqual(set(first), {'count', 'next', 'previous', 'results'})
+        self.assertEqual(first['count'], 23)
+        self.assertIsNone(first['previous'])
+        self.assertEqual(len(first['results']), 20)
+        second = self.client.get(first['next']).json()
+        self.assertEqual(self.client.get(second['previous']).json(), first)
+        self.assertIsNone(second['next'])
+        self.assertEqual([r['id'] for r in first['results'] + second['results']], expected)
+        self.assertEqual(self.client.get(self.url, {'page': 3}).status_code, 404)
+
+    def test_public_endpoints_reject_writes(self):
+        for signed_in in (False, True):
+            if signed_in:
+                self.client.force_login(self.owner)
+            for url in (self.url, self.detail_url(self.rental.pk)):
+                for method in ('post', 'put', 'patch', 'delete'):
+                    with self.subTest(signed_in=signed_in, url=url, method=method):
+                        self.assertEqual(getattr(self.client, method)(url).status_code, 405)
+
+
 class BorrowFlowIntegrationTest(TestCase):
     def setUp(self):
         self.owner = User.objects.create_user(username="owner_user", password="password123")
