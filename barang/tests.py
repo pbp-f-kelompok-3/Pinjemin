@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 from rest_framework.test import APIClient, APITestCase
 
+from accounts.models import Profile
 from barang.models import Kategori, Lokasi, Barang
 from categories.models import Category
 from locations.models import PickupLocation
@@ -591,7 +592,7 @@ class KatalogBerandaTest(TestCase):
 class PublicCatalogAPITest(TestCase):
     url = '/barang/api/katalog/'
     fields = {'id', 'nama', 'deskripsi_ringkas', 'kategori', 'jenis_penawaran',
-              'tarif_per_hari', 'foto_url', 'ketersediaan'}
+              'tarif_per_hari', 'foto_url', 'ketersediaan', 'area_penjemputan'}
 
     @classmethod
     def setUpTestData(cls):
@@ -599,7 +600,14 @@ class PublicCatalogAPITest(TestCase):
         inactive = User.objects.create_user(username='inactive', is_active=False)
         cls.borrower = User.objects.create_user(username='borrower')
         cls.category = Category.objects.create(name='Kamera')
-        location = Lokasi.objects.create(nama_area='Private pickup', patokan='Private landmark')
+        location = Lokasi.objects.create(
+            nama_area='Area Kukusan III (Kukusan, Beji)', short_label='Kukel', patokan='Seed landmark',
+        )
+        snapshot = Lokasi.objects.create(
+            owner=cls.owner, is_pickup_snapshot=True, nama_area='Private pickup',
+            short_label='Private label', patokan='Private landmark', full_address='Private address',
+            latitude=Decimal('-6.123456'), longitude=Decimal('106.123456'),
+        )
 
         def offer(name, **kwargs):
             return Barang.objects.create(**{
@@ -609,7 +617,7 @@ class PublicCatalogAPITest(TestCase):
             })
 
         cls.rental = offer('Rental')
-        cls.free = offer('Free', jenis_penawaran='gratis')
+        cls.free = offer('Free', jenis_penawaran='gratis', lokasi=snapshot)
         Barang.objects.filter(pk=cls.free.pk).update(foto_utama='')
         cls.disabled = offer('Disabled', status_penawaran='nonaktif')
         cls.hidden = offer('Hidden', pemilik=inactive)
@@ -634,9 +642,53 @@ class PublicCatalogAPITest(TestCase):
             self.assertTrue(row['deskripsi_ringkas'].startswith('Kondisi sangat baik.'))
             self.assertLess(len(row['deskripsi_ringkas']), len(item.deskripsi))
             self.assertEqual(row['ketersediaan'], 'tersedia')
+            self.assertEqual(row['area_penjemputan'], 'Kukusan' if item.pk == self.rental.pk else None)
             detail = self.client.get(self.detail_url(item.pk))
             self.assertEqual(detail.status_code, 200)
-            self.assertEqual(detail.json(), {**row, 'deskripsi': item.deskripsi})
+            self.assertEqual(detail.json(), {**row, 'deskripsi': item.deskripsi, 'pemilik_nama': None})
+
+    def test_pickup_area_requires_exact_seed_pair_without_owner_or_snapshot(self):
+        cases = [
+            ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI', {}, 'Kutek UI'),
+            ('Area Barel UI (Bawah Rel Pocin)', 'Barel UI', {}, 'Pondok Cina'),
+            ('Area Pocin (Pondok Cina)', 'Pocin', {}, 'Pondok Cina'),
+            ('Area Lingkungan Kampus UI Depok', 'Depok', {}, 'Kampus UI'),
+            ('Unknown legacy area', 'Unknown label', {}, None),
+            ('Unknown legacy area', 'Kutek UI', {}, None),
+            ('Area Kutek UI (Kukusan Teknik)', 'Pocin', {}, None),
+            ('area Kutek UI (Kukusan Teknik)', 'Kutek UI', {}, None),
+            ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI ', {}, None),
+            ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI', {'owner': self.owner}, None),
+            ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI', {'is_pickup_snapshot': True}, None),
+            ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI',
+             {'owner': self.owner, 'is_pickup_snapshot': True}, None),
+        ]
+        for name, label, flags, expected in cases:
+            with self.subTest(name=name, label=label, flags=flags):
+                location = Lokasi.objects.create(nama_area=name, short_label=label, **flags)
+                Barang.objects.filter(pk=self.rental.pk).update(lokasi=location)
+                rows = self.client.get(self.url).json()['results']
+                row = next(row for row in rows if row['id'] == self.rental.pk)
+                self.assertEqual(row['area_penjemputan'], expected)
+                detail = self.client.get(self.detail_url(self.rental.pk)).json()
+                self.assertEqual(detail, {**row, 'deskripsi': self.rental.deskripsi, 'pemilik_nama': None})
+
+    def test_public_payload_is_identical_for_guest_owner_and_borrower(self):
+        urls = (self.url, self.detail_url(self.rental.pk), self.detail_url(self.free.pk))
+        for url in urls:
+            with self.subTest(url=url):
+                guest = self.client.get(url)
+                self.assertEqual(guest.status_code, 200)
+                for value in ('Private pickup', 'Private label', 'Private landmark', 'Private address',
+                              '-6.123456', '106.123456', 'Seed landmark'):
+                    self.assertNotContains(guest, value)
+                for account in (self.owner, self.borrower):
+                    with self.subTest(account=account.username):
+                        client = Client()
+                        client.force_login(account)
+                        signed_in = client.get(url)
+                        self.assertEqual(signed_in.status_code, 200)
+                        self.assertEqual(signed_in.json(), guest.json())
 
     def test_hidden_offers_excluded_even_for_owner(self):
         for signed_in in (False, True):
@@ -678,8 +730,11 @@ class PublicCatalogAPITest(TestCase):
         web = self.client.get(reverse('home'))
         expected = [item.pk for item in web.context['barang_list']]
         self.assertEqual(expected, sorted(expected, reverse=True))
-        with self.assertNumQueries(2):  # count + one page including category and availability
+        with self.assertNumQueries(2):
             first = self.client.get(self.url).json()
+        with self.assertNumQueries(1):
+            detail = self.client.get(self.detail_url(self.rental.pk)).json()
+        self.assertEqual(detail['area_penjemputan'], 'Kukusan')
         self.assertEqual(set(first), {'count', 'next', 'previous', 'results'})
         self.assertEqual(first['count'], 23)
         self.assertIsNone(first['previous'])
@@ -690,11 +745,187 @@ class PublicCatalogAPITest(TestCase):
         self.assertEqual([r['id'] for r in first['results'] + second['results']], expected)
         self.assertEqual(self.client.get(self.url, {'page': 3}).status_code, 404)
 
+    def test_combined_filters_match_web_across_pages(self):
+        other_category = Category.objects.create(name='Lensa')
+        for i in range(23):
+            item = Barang.objects.get(pk=self.rental.pk)
+            item.pk = None
+            item.nama_barang = f'Sewa {i}'
+            item.save()
+        Barang.objects.filter(pk=self.rental.pk).update(kategori=other_category)
+        Barang.objects.update(created_at=timezone.now())
+        newest = Barang.objects.latest('pk')
+        Barang.objects.filter(pk=newest.pk).update(tarif_per_hari=20001)
+        params = {
+            'q': '  sangat baik  ', 'kategori': self.category.pk, 'price_type': 'sewa',
+            'min_price': 15000, 'max_price': 15000, 'sort': 'harga_desc',
+        }
+        web = self.client.get(reverse('home'), params)
+        expected = [item.pk for item in web.context['barang_list']]
+        self.assertEqual(web.context['total_barang'], 22)
+        self.assertEqual(expected, sorted(expected, reverse=True))
+        with self.assertNumQueries(2):
+            response = self.client.get(self.url, params)
+        self.assertEqual(response['X-Catalog-Filters'], '1')
+        first = response.json()
+        self.assertEqual(first['count'], 22)
+        self.assertEqual(len(first['results']), 20)
+        second = self.client.get(first['next']).json()
+        self.assertEqual(second['count'], 22)
+        self.assertEqual([r['id'] for r in first['results'] + second['results']], expected)
+        self.assertIsNone(second['next'])
+        self.assertEqual(self.client.get(second['previous']).json(), first)
+        self.assertEqual(self.client.get(self.url, {**params, 'page': 3}).status_code, 404)
+        reset = self.client.get(self.url).json()
+        self.assertEqual(reset['count'], 25)
+        unfiltered = self.client.get(self.url, {'kategori': 'all'}).json()
+        self.assertEqual(unfiltered['count'], reset['count'])
+        self.assertEqual(unfiltered['results'], reset['results'])
+
+    def test_valid_filters_and_sort_orders_match_web(self):
+        Barang.objects.filter(pk=self.rental.pk).update(dilihat_count=50)
+        cases = [
+            ({'q': 'kamera'}, [self.free.pk, self.rental.pk]),
+            ({'q': 'rent'}, [self.rental.pk]),
+            ({'min_price': 0, 'max_price': 0}, [self.free.pk]),
+            ({'price_type': 'gratis', 'min_price': 1}, []),
+            ({'kategori': 2**63 - 1}, []),
+            ({'max_price': 2**31 - 1}, [self.free.pk, self.rental.pk]),
+            ({'sort': 'terbaru'}, [self.free.pk, self.rental.pk]),
+            ({'sort': 'nama_asc'}, [self.free.pk, self.rental.pk]),
+            ({'sort': 'nama_desc'}, [self.rental.pk, self.free.pk]),
+            ({'sort': 'harga_asc'}, [self.free.pk, self.rental.pk]),
+            ({'sort': 'harga_desc'}, [self.rental.pk, self.free.pk]),
+            ({'sort': 'sering_dipinjam'}, [self.rental.pk, self.free.pk]),
+        ]
+        for params, expected in cases:
+            with self.subTest(params=params):
+                api = self.client.get(self.url, params).json()
+                web = self.client.get(reverse('home'), params)
+                self.assertEqual(api['count'], len(expected))
+                self.assertEqual([r['id'] for r in api['results']], expected)
+                self.assertEqual([item.pk for item in web.context['barang_list']], expected)
+
+    def test_invalid_filters_have_field_errors_and_do_not_break_web(self):
+        cases = [
+            ({'q': 'x' * 201}, 'q'), ({'q': 'bad\x00text'}, 'q'),
+            ({'kategori': 'bad'}, 'kategori'), ({'kategori': '0'}, 'kategori'),
+            ({'kategori': str(2**63)}, 'kategori'), ({'kategori': '9' * 100}, 'kategori'),
+            ({'price_type': 'lainnya'}, 'price_type'), ({'sort': 'invalid'}, 'sort'),
+            ({'min_price': '-1'}, 'min_price'), ({'max_price': '1.2'}, 'max_price'),
+            ({'max_price': str(2**31)}, 'max_price'), ({'min_price': '9' * 100}, 'min_price'),
+            ({'min_price': '2', 'max_price': '0'}, 'max_price'),
+        ]
+        for params, field in cases:
+            with self.subTest(params=params):
+                response = self.client.get(self.url, params)
+                self.assertEqual(response.status_code, 400)
+                self.assertIsInstance(response.json()[field][0], str)
+                self.assertEqual(self.client.get(reverse('home'), params).status_code, 200)
+        for page in ('bad', '0', '2'):
+            self.assertEqual(self.client.get(self.url, {'page': page}).status_code, 404)
+
+    def test_public_category_options_are_bare_sorted_and_lightweight(self):
+        first = Category.objects.create(name='Alat')
+        last = Category.objects.create(name='Tripod')
+        url = reverse('barang:api_katalog_kategori')
+        with self.assertNumQueries(1):
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        rows = response.json()
+        expected = Category.objects.order_by('name', 'pk').values_list('pk', 'name')
+        self.assertEqual(rows, [{'id': pk, 'nama': name} for pk, name in expected])
+        self.assertIn({'id': first.pk, 'nama': 'Alat'}, rows)
+        self.assertIn({'id': last.pk, 'nama': 'Tripod'}, rows)
+        self.assertEqual(self.client.get(reverse('barang:api_pilihan_barang')).status_code, 403)
+
+    def test_detail_never_exposes_owner_identity_even_with_onboarded_profile(self):
+        Profile.objects.create(
+            user=self.owner, full_name='Nama Profil Privat', is_onboarded=True,
+            npm='2506620210', phone='081234567890', accepted_privacy_at=timezone.now(),
+            photo='profile_photos/private.jpg',
+        )
+        guest = self.client.get(self.detail_url(self.rental.pk))
+        self.assertEqual(set(guest.json()), self.fields | {'deskripsi', 'pemilik_nama'})
+        self.assertIsNone(guest.json()['pemilik_nama'])
+        for value in (self.owner.username, 'Nama Profil Privat', '2506620210', '081234567890', 'private.jpg'):
+            self.assertNotContains(guest, value)
+        for account in (self.owner, self.borrower):
+            self.client.force_login(account)
+            self.assertEqual(self.client.get(self.detail_url(self.rental.pk)).json(), guest.json())
+
+    def test_action_context_requires_session_and_does_not_cross_accounts(self):
+        profile = Profile.objects.create(user=self.owner, is_onboarded=True)
+        url = reverse('barang:api_katalog_aksi', args=[self.rental.pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        path = reverse('accounts:profile_public', args=[profile.pk])
+        self.client.force_login(self.owner)
+        response = self.client.get(url, {'user': self.borrower.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            'is_owner': True, 'can_open_schedule_preview': False, 'profile_path': path,
+        })
+        self.assertIn('private', response['Cache-Control'])
+        self.assertIn('no-store', response['Cache-Control'])
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.borrower)
+        response = self.client.get(url, {'user': self.owner.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            'is_owner': False, 'can_open_schedule_preview': True, 'profile_path': path,
+        })
+        for method in ('head', 'post', 'put', 'patch', 'delete'):
+            self.assertEqual(getattr(self.client, method)(url).status_code, 405)
+        self.rental.refresh_from_db()
+        self.assertEqual(self.rental.dilihat_count, 0)
+        self.assertFalse(Pesanan.objects.exists())
+
+    def test_action_context_profile_path_requires_active_onboarded_profile(self):
+        self.client.force_login(self.borrower)
+        url = reverse('barang:api_katalog_aksi', args=[self.free.pk])
+        before = self.client.get(url).json()
+        self.assertEqual(before, {
+            'is_owner': False, 'can_open_schedule_preview': True, 'profile_path': None,
+        })
+        profile = Profile.objects.create(user=self.owner, is_onboarded=False)
+        self.assertEqual(self.client.get(url).json(), before)
+        Profile.objects.filter(pk=profile.pk).update(is_onboarded=True, deactivated_at=timezone.now())
+        self.assertEqual(self.client.get(url).json(), before)
+        Profile.objects.filter(pk=profile.pk).update(deactivated_at=None)
+        self.assertEqual(self.client.get(url).json()['profile_path'], reverse('accounts:profile_public', args=[profile.pk]))
+
+    def test_action_context_tracks_current_item_visibility_and_availability(self):
+        self.client.force_login(self.borrower)
+        url = reverse('barang:api_katalog_aksi', args=[self.rental.pk])
+        self.assertIs(self.client.get(url).json()['can_open_schedule_preview'], True)
+        for pk in (self.disabled.pk, self.hidden.pk, 999999):
+            hidden_url = reverse('barang:api_katalog_aksi', args=[pk])
+            self.assertEqual(self.client.get(hidden_url).status_code, 404)
+        now = timezone.now()
+        order = Pesanan.objects.create(
+            pemilik=self.owner, peminjam=self.borrower, barang=self.rental,
+            mulai=now, selesai=now + timedelta(days=1), durasi=1,
+            nama_barang=self.rental.nama_barang, status=Pesanan.Status.CONFIRMED,
+        )
+        self.assertIs(self.client.get(url).json()['can_open_schedule_preview'], True)
+        Pesanan.objects.filter(pk=order.pk).update(diterima_at=now)
+        self.assertIs(self.client.get(url).json()['can_open_schedule_preview'], False)
+        Pesanan.objects.filter(pk=order.pk).update(status=Pesanan.Status.COMPLETED)
+        self.assertIs(self.client.get(url).json()['can_open_schedule_preview'], True)
+        Barang.objects.filter(pk=self.rental.pk).update(status_penawaran='nonaktif')
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(self.detail_url(self.rental.pk)).status_code, 404)
+        Barang.objects.filter(pk=self.rental.pk).update(status_penawaran='aktif')
+        User.objects.filter(pk=self.owner.pk).update(is_active=False)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(self.detail_url(self.rental.pk)).status_code, 404)
+
     def test_public_endpoints_reject_writes(self):
         for signed_in in (False, True):
             if signed_in:
                 self.client.force_login(self.owner)
-            for url in (self.url, self.detail_url(self.rental.pk)):
+            for url in (self.url, self.detail_url(self.rental.pk), reverse('barang:api_katalog_kategori')):
                 for method in ('post', 'put', 'patch', 'delete'):
                     with self.subTest(signed_in=signed_in, url=url, method=method):
                         self.assertEqual(getattr(self.client, method)(url).status_code, 405)

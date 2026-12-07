@@ -12,7 +12,7 @@ from rest_framework import serializers
 
 from .forms import BarangEditForm, BarangForm
 from .models import Barang
-from .services import save_item_with_pickup
+from .services import public_pickup_area, save_item_with_pickup
 
 
 class CatalogCategorySerializer(serializers.Serializer):
@@ -29,6 +29,7 @@ class CatalogItemSerializer(serializers.Serializer):
     tarif_per_hari = serializers.IntegerField()
     foto_url = serializers.SerializerMethodField()
     ketersediaan = serializers.SerializerMethodField()
+    area_penjemputan = serializers.SerializerMethodField()
 
     def get_deskripsi_ringkas(self, item):
         return Truncator(item.deskripsi).chars(140)
@@ -43,9 +44,16 @@ class CatalogItemSerializer(serializers.Serializer):
     def get_ketersediaan(self, item):
         return 'sedang_dipinjam' if item.is_sedang_dipinjam else 'tersedia'
 
+    def get_area_penjemputan(self, item):
+        return public_pickup_area(item.lokasi)
+
 
 class CatalogDetailSerializer(CatalogItemSerializer):
     deskripsi = serializers.CharField()
+    pemilik_nama = serializers.SerializerMethodField()
+
+    def get_pemilik_nama(self, item):
+        return None
 
 
 class BarangSerializer(serializers.ModelSerializer):
