@@ -28,23 +28,11 @@
           Lokasi Tersimpan
         </a>
       </li>
-      <li>
-        <a href="{% url 'help_center:help' %}">
-          <span class="pf-menu__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>
-          Pusat Bantuan
-        </a>
-      </li>
     </ul>
 
     <hr class="pf-menu__sep">
 
     <ul>
-      <li>
-        <a href="{% url 'home' %}">
-          <span class="pf-menu__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>
-          Kembali ke Beranda
-        </a>
-      </li>
       <li>
         <form method="post" action="{% url 'accounts:logout' %}">
           {% csrf_token %}

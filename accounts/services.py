@@ -1,4 +1,27 @@
-from django.db.models import Q
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db.models import Avg, Count, Q
+
+
+def get_reputation(user):
+    """
+    Owner reputation shown on the web profile pages and in the app.
+
+    rating: average of the reviews this user received as an owner, rounded half up
+    to one decimal (4.25 -> 4.3), or None when there is no review yet.
+    """
+    from transaksi.models import Pesanan, Ulasan
+
+    summary = Ulasan.objects.filter(pemilik=user).aggregate(average=Avg("rating"), total=Count("pk"))
+    average = summary["average"]
+    rating = None
+    if average is not None:
+        rating = float(Decimal(str(average)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return {
+        "rating": rating,
+        "review_count": summary["total"],
+        "done_count": Pesanan.objects.filter(pemilik=user, status=Pesanan.Status.COMPLETED).count(),
+    }
 
 
 def _display_name(user):

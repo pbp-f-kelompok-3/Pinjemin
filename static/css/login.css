@@ -45,25 +45,6 @@ body.login-body {
   border-radius: var(--radius-lg);
 }
 
-.hero::before,
-.hero::after {
-  content: "";
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(60px);
-  pointer-events: none;
-}
-.hero::before {
-  width: 360px; height: 360px;
-  top: -80px; left: -80px;
-  background: var(--yellow-soft);
-}
-.hero::after {
-  width: 320px; height: 320px;
-  right: -40px; bottom: 60px;
-  background: var(--green-soft);
-}
-.hero > * { position: relative; z-index: 1; }
 
 .logo { margin: 0 0 14px; line-height: 0; }
 .logo-img { display: block; height: 56px; width: auto; max-width: 100%; }

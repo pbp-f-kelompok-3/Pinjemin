@@ -300,6 +300,7 @@ body:has(.pf-page) { overflow-x: clip; }
 .pf-rep strong { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 1.35rem; font-weight: 800; }
 .pf-rep strong svg { width: 18px; height: 18px; }
 .pf-rep span { display: block; margin-top: 2px; font-size: 0.72rem; color: var(--pf-muted); }
+.pf-rep__empty { margin: 0; font-size: 0.86rem; line-height: 1.6; color: var(--pf-muted); }
 
 /* ---------- Notifikasi ---------- */
 .pf-toast {
@@ -358,9 +359,11 @@ body:has(.pf-page) { overflow-x: clip; }
   transition: border-color 0.15s, background 0.15s;
 }
 .pf-field textarea { resize: vertical; min-height: 104px; }
-.pf-field input::placeholder, .pf-field textarea::placeholder { color: var(--theme-muted, #8e8e8e); }
+.pf-field input::placeholder, .pf-field textarea::placeholder { color: var(--theme-muted, var(--pf-muted)); }
 .pf-field input:focus, .pf-field textarea:focus { background: var(--theme-surface, #fff); border-color: var(--pf-y); }
-.pf-field input:disabled { background: var(--theme-raised, #ececec); color: var(--theme-muted, #7a7a7a); cursor: not-allowed; }
+.pf-sso { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0 0 8px; }
+.pf-sso dt { margin-bottom: 4px; font-size: 0.82rem; font-weight: 700; }
+.pf-sso dd { margin: 0; font-size: 0.95rem; overflow-wrap: anywhere; }
 .pf-counter { margin-top: 4px; text-align: right; font-size: 0.72rem; color: var(--pf-muted); }
 .pf-error { margin: 6px 0 0; font-size: 0.78rem; font-weight: 700; color: var(--pf-red); }
 
@@ -384,6 +387,11 @@ body:has(.pf-page) { overflow-x: clip; }
 .pf-public__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
 
 /* ---------- Responsive ---------- */
+/* Below this width the 2fr column next to the sidebar is too narrow for the identity card */
+@media (max-width: 1240px) {
+  .pf-main { grid-template-columns: minmax(0, 1fr); }
+  .pf-identity, .pf-mode, .pf-activity, .pf-stack { grid-column: 1; }
+}
 @media (max-width: 1000px) {
   .pf-layout { grid-template-columns: 1fr; padding-bottom: 40px; }
   .pf-side { position: static; }
@@ -393,8 +401,6 @@ body:has(.pf-page) { overflow-x: clip; }
   .pf-menu li { flex: 0 0 auto; }
   .pf-menu a, .pf-logout { width: auto; padding: 8px 12px; }
   .pf-menu__sep { display: none; }
-  .pf-main { grid-template-columns: minmax(0, 1fr); }
-  .pf-identity, .pf-mode, .pf-activity, .pf-stack { grid-column: 1; }
 }
 @media (max-width: 640px) {
   .pf-head { padding: 24px 16px 16px; }
@@ -405,7 +411,7 @@ body:has(.pf-page) { overflow-x: clip; }
   .pf-info { grid-template-columns: 1fr; gap: 2px; text-align: left; }
   .pf-info dd { margin-bottom: 12px; }
   .pf-lock { justify-content: flex-start; }
-  .pf-grid2, .pf-public__grid { grid-template-columns: 1fr; }
+  .pf-grid2, .pf-public__grid, .pf-sso { grid-template-columns: 1fr; }
   .pf-photo { flex-direction: column; align-items: flex-start; }
   .pf-form { padding: 22px 18px; }
   .pf-form__actions { flex-direction: column-reverse; }
@@ -487,7 +493,7 @@ body:has(.pf-page) { overflow-x: clip; }
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--theme-muted, #9CA3AF);
+  color: var(--theme-muted, var(--pf-muted));
 }
 
 .pf-item-info {
@@ -595,7 +601,7 @@ body:has(.pf-page) { overflow-x: clip; }
 .pf-review-time {
   margin-top: 10px;
   font-size: 0.74rem;
-  color: var(--theme-muted, #9CA3AF);
+  color: var(--theme-muted, var(--pf-muted));
 }
 
 /* ---------- Nonaktifkan akun ---------- */

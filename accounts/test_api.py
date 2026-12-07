@@ -1,13 +1,18 @@
+import io
+import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 from unittest import mock
 
 import requests
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 
-from accounts.api_views import CSRF_FAILED_MESSAGE, SESSION_EXPIRED_MESSAGE
+from accounts.api_views import ALREADY_ONBOARDED_MESSAGE, CSRF_FAILED_MESSAGE, SESSION_EXPIRED_MESSAGE
 from accounts.models import Profile
 
 User = get_user_model()
@@ -24,6 +29,12 @@ def make_user(username="rois", npm="2506620210", onboarded=True, **profile_kwarg
         user=user, npm=npm, full_name="Roisul Umam", is_onboarded=onboarded, **profile_kwargs
     )
     return user, profile
+
+
+def image_upload(name="foto.png", image_format="PNG"):
+    buffer = io.BytesIO()
+    Image.new("RGB", (2, 2), "yellow").save(buffer, image_format)
+    return SimpleUploadedFile(name, buffer.getvalue(), content_type=f"image/{image_format.lower()}")
 
 
 class SsoStartApiTests(TestCase):
@@ -210,3 +221,131 @@ class MeApiTests(TestCase):
         user.is_active = False
         user.save()
         self.assertEqual(self.client.get(reverse("accounts:api_me")).status_code, 401)
+
+    def test_reputation_is_empty_before_any_review(self):
+        user, _ = make_user()
+        self.client.force_login(user)
+        profile = self.client.get(reverse("accounts:api_me")).json()["profile"]
+        self.assertEqual(profile["reputation"], {"rating": None, "review_count": 0, "done_count": 0})
+
+    def test_reputation_comes_from_the_shared_helper(self):
+        user, _ = make_user()
+        self.client.force_login(user)
+        numbers = {"rating": 4.3, "review_count": 3, "done_count": 5}
+        with mock.patch("accounts.serializers.get_reputation", return_value=numbers) as helper:
+            profile = self.client.get(reverse("accounts:api_me")).json()["profile"]
+        helper.assert_called_once_with(user)
+        self.assertEqual(profile["reputation"], numbers)
+
+
+class OnboardingApiTests(TestCase):
+    def setUp(self):
+        self.url = reverse("accounts:api_onboarding")
+        self.user, self.profile = make_user(onboarded=False)
+        self.client.force_login(self.user)
+
+    def payload(self, **extra):
+        data = {
+            "phone": "0812-3456-7890",
+            "location": "Kutek",
+            "bio": "Suka naik gunung",
+            "mode": "seller",
+            "accept_privacy": "true",
+        }
+        data.update(extra)
+        return data
+
+    def assert_not_onboarded(self):
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.is_onboarded)
+        self.assertIsNone(self.profile.accepted_privacy_at)
+
+    def test_anonymous_gets_401_json(self):
+        self.client.logout()
+        resp = self.client.post(self.url, self.payload())
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp.json(), {"status": False, "message": SESSION_EXPIRED_MESSAGE})
+
+    def test_get_not_allowed(self):
+        self.assertEqual(self.client.get(self.url).status_code, 405)
+
+    def test_completes_onboarding(self):
+        resp = self.client.post(self.url, self.payload())
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["status"])
+        self.assertTrue(data["profile"]["is_onboarded"])
+        self.assertEqual(data["profile"]["phone"], "081234567890")
+        self.assertTrue(data["profile"]["is_seller"])
+        self.assertIsNone(data["profile"]["photo_url"])
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.is_onboarded)
+        self.assertIsNotNone(self.profile.accepted_privacy_at)
+        self.assertEqual(self.profile.location, "Kutek")
+        self.assertEqual(self.profile.bio, "Suka naik gunung")
+
+    def test_saves_photo_when_sent(self):
+        media = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media, ignore_errors=True)
+        with override_settings(MEDIA_ROOT=media):
+            resp = self.client.post(self.url, self.payload(photo=image_upload()))
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["profile"]["photo_url"].startswith("http://testserver/"))
+
+    def test_privacy_consent_is_required(self):
+        resp = self.client.post(self.url, self.payload(accept_privacy="false"))
+        self.assertEqual(resp.status_code, 400)
+        data = resp.json()
+        self.assertFalse(data["status"])
+        self.assertEqual(data["message"], "Kamu harus menyetujui Kebijakan Privasi & Ketentuan Pinjemin.")
+        self.assertEqual(list(data["errors"]), ["accept_privacy"])
+        self.assert_not_onboarded()
+
+    def test_lists_every_field_error(self):
+        resp = self.client.post(self.url, self.payload(phone="abc", mode="admin"))
+        self.assertEqual(resp.status_code, 400)
+        errors = resp.json()["errors"]
+        self.assertEqual(errors["phone"], ["Nomor WhatsApp tidak valid. Contoh: 08123456789."])
+        self.assertIn("mode", errors)
+        self.assert_not_onboarded()
+
+    def test_phone_is_required(self):
+        resp = self.client.post(self.url, self.payload(phone=""))
+        self.assertEqual(resp.json()["message"], "Nomor WhatsApp wajib diisi.")
+
+    def test_rejects_photo_format_other_than_jpg_or_png(self):
+        resp = self.client.post(self.url, self.payload(photo=image_upload("foto.gif", "GIF")))
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["errors"]["photo"], ["Format foto harus JPG, JPEG, atau PNG."])
+        self.assert_not_onboarded()
+
+    def test_already_onboarded_returns_409_and_keeps_data(self):
+        self.profile.is_onboarded = True
+        self.profile.phone = "08111111111"
+        self.profile.save()
+        resp = self.client.post(self.url, self.payload())
+        self.assertEqual(resp.status_code, 409)
+        data = resp.json()
+        self.assertFalse(data["status"])
+        self.assertEqual(data["message"], ALREADY_ONBOARDED_MESSAGE)
+        self.assertTrue(data["profile"]["is_onboarded"])
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.phone, "08111111111")
+
+    def test_csrf_is_enforced(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        no_token = client.post(self.url, self.payload())
+        self.assertEqual(no_token.status_code, 403)
+        self.assertEqual(no_token.json()["message"], CSRF_FAILED_MESSAGE)
+        self.assert_not_onboarded()
+
+        client.get(reverse("accounts:api_me"))
+        token = client.cookies["csrftoken"].value
+        with_token = client.post(self.url, self.payload(), HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(with_token.status_code, 200)
+
+    def test_accepts_json_body(self):
+        resp = self.client.post(self.url, self.payload(accept_privacy=True), content_type="application/json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["profile"]["is_onboarded"])
