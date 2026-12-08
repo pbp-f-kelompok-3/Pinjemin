@@ -18,7 +18,14 @@ from django.views.decorators.http import require_POST
 
 from .forms import OnboardingForm, ProfileForm
 from .models import Profile
-from .services import get_blocking_transactions, get_reputation
+from .services import (
+    DEACTIVATE_BLOCKED_MESSAGE,
+    DEACTIVATE_CONFIRM_MESSAGE,
+    DEACTIVATED_MESSAGE,
+    deactivate_user,
+    get_blocking_transactions,
+    get_reputation,
+)
 from .sso import get_login_url, validate_ticket
 
 logger = logging.getLogger(__name__)
@@ -231,22 +238,13 @@ def deactivate_account(request):
 
     if request.method == "POST":
         if blocking:
-            messages.error(request, "Akun belum bisa dinonaktifkan karena masih ada transaksi berjalan.")
+            messages.error(request, DEACTIVATE_BLOCKED_MESSAGE)
         elif request.POST.get("confirm") != "yes":
-            messages.error(request, "Centang konfirmasi dulu untuk melanjutkan.")
+            messages.error(request, DEACTIVATE_CONFIRM_MESSAGE)
         else:
-            user = request.user
-            profile.deactivated_at = timezone.now()
-            profile.save(update_fields=["deactivated_at"])
-            # is_active=False juga mengakhiri sesi di perangkat lain dan dikenali filter
-            # `pemilik__is_active=True` yang sudah dipakai modul katalog
-            user.is_active = False
-            user.save(update_fields=["is_active"])
+            deactivate_user(request.user)
             logout(request)
-            messages.success(
-                request,
-                "Akunmu sudah dinonaktifkan. Login lagi dengan SSO UI kapan saja untuk mengaktifkannya kembali.",
-            )
+            messages.success(request, DEACTIVATED_MESSAGE)
             return redirect("accounts:login")
 
     return render(request, "accounts/account_deactivate.html", {
