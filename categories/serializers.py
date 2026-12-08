@@ -8,8 +8,8 @@ class CategorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Category
-        fields = ["name", "icon_url"]
-        read_only_fields = ["icon_url"]
+        fields = ["id", "name", "icon_url"]
+        read_only_fields = ["id"]
 
     def validate_name(self, value):
         value = strip_tags(value).strip()
