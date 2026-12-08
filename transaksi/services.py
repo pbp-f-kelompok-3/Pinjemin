@@ -48,7 +48,10 @@ def _schedule(order, mulai, durasi, submitting=False):
         minimum = order.batas_bayar + timedelta(hours=24)
     if mulai < minimum:
         raise ValidationError("Jadwal mulai minimal 24 jam 30 menit dari sekarang untuk sewa, atau 24 jam untuk barang gratis. Saat menunggu pembayaran, minimal 24 jam setelah batas bayar.")
-    end = mulai + timedelta(days=durasi)
+    try:
+        end = mulai + timedelta(days=durasi)
+    except OverflowError as exc:
+        raise ValidationError("Tanggal selesai di luar rentang yang didukung.") from exc
     if submitting or order.status == Pesanan.Status.WAITING:
         conflict = order.barang.daftar_pesanan.exclude(pk=order.pk).filter(
             mulai__lt=end, selesai__gt=mulai,
@@ -63,9 +66,19 @@ def _schedule(order, mulai, durasi, submitting=False):
 
 
 @transaction.atomic
-def create_draft(user, item_id, mulai, durasi):
+def create_draft(user, item_id, mulai, durasi, *, draft_id=None):
     item = Barang.objects.select_for_update().select_related("lokasi", "pemilik").get(pk=item_id)
+    if draft_id:
+        existing = Pesanan.objects.filter(pk=draft_id).first()
+        if existing:
+            if (existing.peminjam_id, existing.barang_id, existing.mulai, existing.durasi) == (
+                user.pk, item.pk, mulai, durasi
+            ):
+                return existing
+            raise ValidationError("Gunakan permintaan baru untuk jadwal yang berbeda.")
     order = Pesanan(peminjam=user, barang=item, pemilik_id=item.pemilik_id)
+    if draft_id:
+        order.pk = draft_id
     _schedule(order, mulai, durasi)
     _snapshot(order)
     order.save()

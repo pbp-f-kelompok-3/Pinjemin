@@ -25,6 +25,9 @@
     <p data-expired hidden>Waktu pembayaran berakhir. Periksa status pembayaran untuk hasil terbaru.</p>
   </div>
   {% endif %}
+  {% if order.terlambat %}
+  <p class="tr-notice">Jadwal pengembalian barang sudah lewat.</p>
+  {% endif %}
   {% if order.alasan_pembatalan %}<p>{{ order.alasan_pembatalan }}</p>{% endif %}
   {% if order.diterima_at %}
     <p class="tr-notice">Peminjam mengonfirmasi penerimaan pada {{ order.diterima_at|date:"d M Y H:i" }} WIB.{% if order.total %} Biaya sewa dicatat sebagai pendapatan simulasi pemilik, tanpa transfer dana.{% endif %}</p>

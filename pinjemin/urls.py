@@ -30,6 +30,7 @@ urlpatterns = [
     path('lokasi/', include('locations.urls')),
     path('bantuan/', include('help_center.urls')),
     path('barang/', include('barang.urls')),
+    path('api/', include('transaksi.api_urls')),
     path('transaksi/', include('transaksi.urls')),
     # PWS/Gunicorn does not serve MEDIA_ROOT automatically; unlike static assets,
     # uploaded product/profile photos are not part of WhiteNoise's collectstatic.

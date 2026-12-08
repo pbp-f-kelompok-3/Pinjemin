@@ -62,6 +62,12 @@ class Pesanan(models.Model):
             return "Siap diserahkan"
         return self.get_status_display()
 
+    @property
+    def terlambat(self):
+        return (self.status == self.Status.CONFIRMED
+                and self.diterima_at is not None
+                and self.selesai <= timezone.now())
+
     def __str__(self):
         return f"{self.nama_barang} — {self.get_status_display()}"
 
