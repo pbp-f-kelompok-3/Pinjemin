@@ -14,6 +14,9 @@ from PIL import Image
 
 from accounts.api_views import ALREADY_ONBOARDED_MESSAGE, CSRF_FAILED_MESSAGE, SESSION_EXPIRED_MESSAGE
 from accounts.models import Profile
+from accounts.services import DEACTIVATE_BLOCKED_MESSAGE, DEACTIVATE_CONFIRM_MESSAGE, DEACTIVATED_MESSAGE
+from accounts.test import make_order
+from transaksi.models import Pesanan
 
 User = get_user_model()
 
@@ -349,3 +352,95 @@ class OnboardingApiTests(TestCase):
         resp = self.client.post(self.url, self.payload(accept_privacy=True), content_type="application/json")
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.json()["profile"]["is_onboarded"])
+
+
+class DeactivateApiTests(TestCase):
+    def setUp(self):
+        self.url = reverse("accounts:api_deactivate")
+        self.user, self.profile = make_user()
+        self.client.force_login(self.user)
+
+    def assert_still_active(self):
+        self.user.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertTrue(self.user.is_active)
+        self.assertIsNone(self.profile.deactivated_at)
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_anonymous_gets_401_json(self):
+        self.client.logout()
+        for resp in (self.client.get(self.url), self.client.post(self.url, {"confirm": "yes"})):
+            self.assertEqual(resp.status_code, 401)
+            self.assertEqual(resp.json(), {"status": False, "message": SESSION_EXPIRED_MESSAGE})
+
+    def test_nothing_blocks_a_fresh_account(self):
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": True, "blocking": []})
+        self.assertIn("no-cache", resp["Cache-Control"])
+
+    def test_lists_running_transactions(self):
+        owner, _ = make_user(username="bagas", npm="2506600001")
+        make_order(owner, self.user, status=Pesanan.Status.CONFIRMED)
+        make_order(owner, self.user, status=Pesanan.Status.COMPLETED)
+
+        blocking = self.client.get(self.url).json()["blocking"]
+
+        self.assertEqual(len(blocking), 1)
+        self.assertIn("Proyektor", blocking[0]["label"])
+        self.assertEqual(blocking[0]["status"], Pesanan.Status.CONFIRMED.label)
+
+    def test_confirmation_is_required(self):
+        for data in ({}, {"confirm": "no"}):
+            resp = self.client.post(self.url, data)
+            self.assertEqual(resp.status_code, 400)
+            self.assertEqual(resp.json(), {"status": False, "message": DEACTIVATE_CONFIRM_MESSAGE})
+        self.assert_still_active()
+
+    def test_running_transaction_blocks_with_409(self):
+        blocking = [{"label": "Pesanan berjalan", "status": "Terkonfirmasi"}]
+        with mock.patch("accounts.api_views.get_blocking_transactions", return_value=blocking):
+            resp = self.client.post(self.url, {"confirm": "yes"})
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(
+            resp.json(), {"status": False, "message": DEACTIVATE_BLOCKED_MESSAGE, "blocking": blocking}
+        )
+        self.assert_still_active()
+
+    def test_deactivates_and_ends_the_session(self):
+        resp = self.client.post(self.url, {"confirm": "yes"})
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": True, "message": DEACTIVATED_MESSAGE})
+        self.user.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+        self.assertIsNotNone(self.profile.deactivated_at)
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertEqual(self.client.get(reverse("accounts:api_me")).status_code, 401)
+
+    def test_sso_login_reactivates_the_account(self):
+        self.client.post(self.url, {"confirm": "yes"})
+        with mock.patch("accounts.api_views.validate_ticket", return_value=SSO_RESULT):
+            resp = self.client.post(reverse("accounts:api_sso_exchange"), {"ticket": "ST-1"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["reactivated"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
+
+    def test_accepts_json_body(self):
+        resp = self.client.post(self.url, {"confirm": True}, content_type="application/json")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_csrf_is_enforced(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        no_token = client.post(self.url, {"confirm": "yes"})
+        self.assertEqual(no_token.status_code, 403)
+        self.assertEqual(no_token.json()["message"], CSRF_FAILED_MESSAGE)
+        self.assert_still_active()
+
+        client.get(reverse("accounts:api_me"))
+        token = client.cookies["csrftoken"].value
+        with_token = client.post(self.url, {"confirm": "yes"}, HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(with_token.status_code, 200)

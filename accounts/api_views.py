@@ -9,7 +9,7 @@ import logging
 import xml.etree.ElementTree as ET
 
 import requests
-from django.contrib.auth import get_user_model, login
+from django.contrib.auth import get_user_model, login, logout
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.urls import reverse
@@ -28,6 +28,13 @@ from rest_framework.views import APIView
 from .forms import OnboardingForm
 from .models import Profile
 from .serializers import ProfileSerializer
+from .services import (
+    DEACTIVATE_BLOCKED_MESSAGE,
+    DEACTIVATE_CONFIRM_MESSAGE,
+    DEACTIVATED_MESSAGE,
+    deactivate_user,
+    get_blocking_transactions,
+)
 from .sso import get_login_url, validate_ticket
 
 logger = logging.getLogger(__name__)
@@ -224,3 +231,26 @@ class OnboardingView(PinjeminAPIView):
             "message": "Profil kamu sudah siap.",
             "profile": ProfileSerializer(profile, context={"request": request}).data,
         })
+
+
+class DeactivateView(PinjeminAPIView):
+    """
+    GET: running transactions that block deactivation; an empty list means it is allowed.
+    POST confirm=yes: deactivates the account and ends the session, like the web page.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({"status": True, "blocking": get_blocking_transactions(request.user)})
+
+    def post(self, request):
+        blocking = get_blocking_transactions(request.user)
+        if blocking:
+            return _error(DEACTIVATE_BLOCKED_MESSAGE, status.HTTP_409_CONFLICT, blocking=blocking)
+        if str(request.data.get("confirm", "")).lower() not in ("yes", "true"):
+            return _error(DEACTIVATE_CONFIRM_MESSAGE, status.HTTP_400_BAD_REQUEST)
+
+        deactivate_user(request.user)
+        logout(request._request)
+        return Response({"status": True, "message": DEACTIVATED_MESSAGE})

@@ -1,6 +1,7 @@
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db.models import Avg, Count, Q
+from django.utils import timezone
 
 
 def get_reputation(user):
@@ -22,6 +23,29 @@ def get_reputation(user):
         "review_count": summary["total"],
         "done_count": Pesanan.objects.filter(pemilik=user, status=Pesanan.Status.COMPLETED).count(),
     }
+
+
+DEACTIVATE_BLOCKED_MESSAGE = "Akun belum bisa dinonaktifkan karena masih ada transaksi berjalan."
+DEACTIVATE_CONFIRM_MESSAGE = "Centang konfirmasi dulu untuk melanjutkan."
+DEACTIVATED_MESSAGE = (
+    "Akunmu sudah dinonaktifkan. Login lagi dengan SSO UI kapan saja untuk mengaktifkannya kembali."
+)
+
+
+def deactivate_user(user):
+    """
+    Deactivates `user` on their own request, from the web page or the app.
+    Logging in again with SSO UI reactivates the account.
+    """
+    from .models import Profile
+
+    profile, _ = Profile.objects.get_or_create(user=user)
+    profile.deactivated_at = timezone.now()
+    profile.save(update_fields=["deactivated_at"])
+    # is_active=False juga mengakhiri sesi di perangkat lain dan dikenali filter
+    # `pemilik__is_active=True` yang sudah dipakai modul katalog
+    user.is_active = False
+    user.save(update_fields=["is_active"])
 
 
 def _display_name(user):
