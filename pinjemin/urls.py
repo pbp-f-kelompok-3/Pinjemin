@@ -19,10 +19,13 @@ from django.urls import path, include
 from django.conf import settings
 from django.views.generic import TemplateView
 
-from pinjemin import views
+from pinjemin import api_docs, views
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('api/schema/', api_docs.openapi_schema_view, name='api_schema'),
+    path('api/docs/', api_docs.swagger_ui_view, name='api_docs'),
+    path('api/redoc/', api_docs.redoc_ui_view, name='api_redoc'),
     path('api/', include('locations.api_urls')),
     path("akun/", include("accounts.urls")),
     path('', views.home, name='home'),
