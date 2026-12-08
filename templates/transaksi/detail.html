@@ -6,7 +6,7 @@
   <link rel="stylesheet" href="{% static 'css/transaksi-map.css' %}?v=20261030-2">
 {% endblock %}
 {% block transaksi_content %}
-<div class="tr-card tr-narrow tr-detail-card">
+<div class="tr-card tr-narrow">
   <span class="tr-status">{{ order.tahap_pesanan }}</span>
   <h1>{{ order.nama_barang }}</h1>
   <p class="tr-reference">Nomor pesanan: {{ order.pk }}</p>
@@ -24,6 +24,9 @@
     <strong>Sisa waktu: <span data-countdown>menghitung…</span></strong>
     <p data-expired hidden>Waktu pembayaran berakhir. Periksa status pembayaran untuk hasil terbaru.</p>
   </div>
+  {% endif %}
+  {% if order.terlambat %}
+  <p class="tr-notice">Jadwal pengembalian barang sudah lewat.</p>
   {% endif %}
   {% if order.alasan_pembatalan %}<p>{{ order.alasan_pembatalan }}</p>{% endif %}
   {% if order.diterima_at %}
