@@ -20,4 +20,5 @@ urlpatterns = [
     path("api/sso/callback/", api_views.sso_callback_landing, name="api_sso_callback"),
     path("api/sso/exchange/", api_views.SsoExchangeView.as_view(), name="api_sso_exchange"),
     path("api/me/", api_views.MeView.as_view(), name="api_me"),
+    path("api/onboarding/", api_views.OnboardingView.as_view(), name="api_onboarding"),
 ]

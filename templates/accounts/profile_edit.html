@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="{% static 'css/profile.css' %}?v=20261030-2">
+<link rel="stylesheet" href="{% static 'css/profile.css' %}?v=20261207-1">
 
 <div class="pf-page">
 
@@ -54,26 +54,23 @@
           </div>
         </section>
 
-        <!-- Data SSO (terkunci) -->
+        <!-- SSO data: read-only, shown as text so it does not look editable -->
         <section class="pf-form__section">
-          <h3 class="pf-form__title">
-            Data dari SSO UI
-            <span class="pf-badge pf-badge--yellow">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-              Tidak bisa diubah
-            </span>
-          </h3>
-          <div class="pf-grid2">
-            <div class="pf-field">
-              <label for="sso_nama">Nama</label>
-              <input type="text" id="sso_nama" value="{{ profile.full_name|default:user.username }}" disabled>
+          <h3 class="pf-form__title">Data dari SSO UI</h3>
+          <dl class="pf-sso">
+            <div>
+              <dt>Nama</dt>
+              <dd>{{ profile.full_name|default:user.username }}</dd>
             </div>
-            <div class="pf-field">
-              <label for="sso_npm">NPM</label>
-              <input type="text" id="sso_npm" value="{{ profile.npm|default:'-' }}" disabled>
+            <div>
+              <dt>NPM</dt>
+              <dd>{{ profile.npm|default:"-" }}</dd>
             </div>
-          </div>
-          <p class="pf-hint">Diambil otomatis dari SSO UI saat kamu login.</p>
+          </dl>
+          <p class="pf-hint">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+            Diambil dari SSO UI dan tidak bisa diubah.
+          </p>
         </section>
 
         <!-- Info tambahan -->
@@ -85,7 +82,7 @@
             {{ form.phone }}
             <p class="pf-hint">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-              Hanya dibagikan setelah transaksi disetujui.
+              Hanya terlihat oleh rekan transaksi setelah pesanan diajukan.
             </p>
             <p class="pf-error" id="err-phone" {% if not form.phone.errors %}hidden{% endif %}>{{ form.phone.errors.0 }}</p>
           </div>

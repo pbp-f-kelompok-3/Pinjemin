@@ -2,6 +2,7 @@ import io
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -13,15 +14,17 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 
 from accounts import sso
 from accounts.context_processors import user_mode
 from accounts.forms import OnboardingForm, ProfileEditForm
 from accounts.models import Profile
-from accounts.services import get_blocking_transactions
-from barang.models import Barang
-from transaksi.models import Pesanan
+from accounts.services import get_blocking_transactions, get_reputation
+from barang.models import Barang, Lokasi
+from categories.models import Category
+from transaksi.models import Pesanan, Ulasan
 
 User = get_user_model()
 
@@ -49,6 +52,26 @@ def png_bytes():
 
 def msgs(response):
     return [str(m) for m in get_messages(response.wsgi_request)]
+
+
+def make_order(owner, borrower, status=Pesanan.Status.COMPLETED, rating=None):
+    """A rental of a new item from owner to borrower, reviewed by the borrower when rating is given."""
+    category, _ = Category.objects.get_or_create(name="Elektronik")
+    location, _ = Lokasi.objects.get_or_create(nama_area="Kutek", patokan="Gerbang", short_label="Kutek")
+    item = Barang.objects.create(
+        pemilik=owner, nama_barang="Proyektor", foto_utama="test.jpg", deskripsi="Tes",
+        kategori=category, lokasi=location, tarif_per_hari=25000,
+    )
+    start = timezone.now() - timedelta(days=3)
+    order = Pesanan.objects.create(
+        peminjam=borrower, pemilik=owner, barang=item, nama_barang=item.nama_barang,
+        mulai=start, durasi=1, selesai=start + timedelta(days=1), status=status,
+    )
+    if rating is not None:
+        Ulasan.objects.create(
+            pesanan=order, peminjam=borrower, pemilik=owner, barang=item, rating=rating, komentar="Oke",
+        )
+    return order
 
 
 SSO_RESULT = {
@@ -489,7 +512,8 @@ class OnboardingViewTests(TestCase):
     def test_tampil(self):
         resp = self.client.get(self.url)
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Selamat Datang di Pinjemin")
+        self.assertContains(resp, "Selamat datang di Pinjemin")
+        self.assertNotContains(resp, 'class="blob')
         self.assertContains(resp, 'data-start-step="1"')
         self.assertEqual(resp.context["first_name"], "Roisul")
 
@@ -582,6 +606,66 @@ class ProfileViewTests(TestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.phone, "")
 
+    def test_own_profile_without_reviews(self):
+        resp = self.client.get(reverse("accounts:profile"))
+        self.assertEqual(resp.context["rating"], "-")
+        self.assertEqual(resp.context["review_count"], 0)
+        self.assertEqual(resp.context["done_count"], 0)
+        self.assertContains(resp, "Belum ada ulasan. Reputasi muncul setelah transaksi pertama.")
+
+    def test_own_profile_shows_real_rating(self):
+        borrower, _ = make_user("peminjam", npm="2406000001", full_name="Peminjam")
+        make_order(self.user, borrower, rating=4)
+        make_order(self.user, borrower, rating=5)
+        resp = self.client.get(reverse("accounts:profile"))
+        self.assertEqual(resp.context["rating"], "4.5")
+        self.assertEqual(resp.context["review_count"], 2)
+        self.assertEqual(resp.context["done_count"], 2)
+        self.assertContains(resp, "4.5")
+        self.assertNotContains(resp, "Belum ada ulasan.")
+
+    def test_own_profile_has_no_verification_badges(self):
+        # Every account signs in through SSO UI, so the marks tell the owner nothing
+        resp = self.client.get(reverse("accounts:profile"))
+        self.assertNotContains(resp, "Terverifikasi UI")
+        self.assertNotContains(resp, "pf-verified-dot")
+
+    def test_edit_shows_sso_data_as_plain_text(self):
+        resp = self.client.get(reverse("accounts:profile_edit"))
+        self.assertContains(resp, "<dd>2506620210</dd>", html=True)
+        self.assertContains(resp, "Diambil dari SSO UI dan tidak bisa diubah.")
+        self.assertNotContains(resp, 'id="sso_npm"')
+
+
+class ReputationTests(TestCase):
+    def setUp(self):
+        self.owner, _ = make_user("pemilik", npm="2506111111", full_name="Pemilik")
+        self.borrower, _ = make_user("peminjam", npm="2406000001", full_name="Peminjam")
+
+    def test_empty_before_any_review(self):
+        self.assertEqual(get_reputation(self.owner), {"rating": None, "review_count": 0, "done_count": 0})
+
+    def test_rating_goes_up_and_down_with_each_review(self):
+        make_order(self.owner, self.borrower, rating=4)
+        self.assertEqual(get_reputation(self.owner)["rating"], 4.0)
+        make_order(self.owner, self.borrower, rating=5)
+        self.assertEqual(get_reputation(self.owner)["rating"], 4.5)
+        make_order(self.owner, self.borrower, rating=1)
+        self.assertEqual(get_reputation(self.owner), {"rating": 3.3, "review_count": 3, "done_count": 3})
+
+    def test_rounds_half_up(self):
+        for rating in (4, 4, 4, 5):
+            make_order(self.owner, self.borrower, rating=rating)
+        self.assertEqual(get_reputation(self.owner)["rating"], 4.3)
+
+    def test_counts_only_this_owner_and_finished_rentals(self):
+        other_owner, _ = make_user("lain", npm="2306000002", full_name="Lain")
+        make_order(other_owner, self.borrower, rating=1)
+        make_order(self.borrower, self.owner, rating=2)
+        make_order(self.owner, self.borrower, status=Pesanan.Status.CONFIRMED)
+        make_order(self.owner, self.borrower, rating=5)
+        self.assertEqual(get_reputation(self.owner), {"rating": 5.0, "review_count": 1, "done_count": 1})
+
 
 class PublicProfileTests(TestCase):
     def setUp(self):
@@ -595,6 +679,13 @@ class PublicProfileTests(TestCase):
     def test_wajib_login(self):
         self.client.logout()
         self.assertEqual(self.client.get(self.url(self.owner_profile)).status_code, 302)
+
+    def test_reputation_matches_the_shared_helper(self):
+        make_order(self.owner, self.viewer, rating=3)
+        resp = self.client.get(self.url(self.owner_profile))
+        self.assertEqual(resp.context["rating"], "3.0")
+        self.assertEqual(resp.context["review_count"], 1)
+        self.assertEqual(resp.context["done_count"], 1)
 
     def test_profil_aktif(self):
         resp = self.client.get(self.url(self.owner_profile))

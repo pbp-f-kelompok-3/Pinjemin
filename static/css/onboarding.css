@@ -30,14 +30,6 @@
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
 
-/* ---------- Latar blob ---------- */
-.ob-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.blob { position: absolute; border-radius: 50%; filter: blur(70px); }
-.b1 { width: 340px; height: 340px; top: 60px;  left: 12%;  background: rgba(120, 200, 140, 0.22); }
-.b2 { width: 420px; height: 420px; top: -80px; right: -120px; background: rgba(255, 225, 0, 0.26); }
-.b3 { width: 320px; height: 420px; top: 45%;  left: -140px; background: rgba(255, 225, 0, 0.24); }
-.b4 { width: 360px; height: 260px; bottom: -80px; right: 20%; background: rgba(120, 200, 140, 0.22); }
-
 .ob { position: relative; z-index: 1; max-width: 900px; margin: 0 auto; padding: 44px 20px 64px; }
 .ob-logo { display: block; height: 64px; width: auto; margin: 0 auto 38px; }
 

@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model, login
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
@@ -24,6 +25,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .forms import OnboardingForm
 from .models import Profile
 from .serializers import ProfileSerializer
 from .sso import get_login_url, validate_ticket
@@ -34,6 +36,7 @@ User = get_user_model()
 SSO_DOWN_MESSAGE = "SSO UI sedang bermasalah. Coba lagi beberapa saat."
 SESSION_EXPIRED_MESSAGE = "Sesi kamu sudah habis. Silakan login lagi."
 CSRF_FAILED_MESSAGE = "Permintaan ditolak server. Tutup aplikasi lalu login lagi."
+ALREADY_ONBOARDED_MESSAGE = "Profil kamu sudah lengkap."
 
 
 class CsrfSessionAuthentication(SessionAuthentication):
@@ -185,3 +188,39 @@ class MeView(PinjeminAPIView):
         get_token(request._request)
         profile, _ = Profile.objects.get_or_create(user=request.user)
         return Response({"status": True, "profile": ProfileSerializer(profile, context={"request": request}).data})
+
+
+class OnboardingView(PinjeminAPIView):
+    """
+    POST (multipart or JSON): finishes onboarding from the app with the same rules
+    as the web form: WhatsApp number, meeting point, bio, optional photo, mode and
+    the privacy consent. Errors come back per field so the app can show them inline.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        profile, _ = Profile.objects.get_or_create(user=request.user)
+        if profile.is_onboarded:
+            # Finished elsewhere (e.g. on the web); the app just moves on with this profile
+            return _error(
+                ALREADY_ONBOARDED_MESSAGE,
+                status.HTTP_409_CONFLICT,
+                profile=ProfileSerializer(profile, context={"request": request}).data,
+            )
+
+        form = OnboardingForm(request.data, request.FILES, instance=profile)
+        if not form.is_valid():
+            errors = {field: [str(message) for message in messages] for field, messages in form.errors.items()}
+            first_message = next(iter(errors.values()))[0]
+            return _error(first_message, status.HTTP_400_BAD_REQUEST, errors=errors)
+
+        profile = form.save(commit=False)
+        profile.is_onboarded = True
+        profile.accepted_privacy_at = timezone.now()
+        profile.save()
+        return Response({
+            "status": True,
+            "message": "Profil kamu sudah siap.",
+            "profile": ProfileSerializer(profile, context={"request": request}).data,
+        })

@@ -48,7 +48,7 @@ class BaseProfileForm(PhotoValidationMixin, forms.ModelForm):
             "bio": forms.Textarea(attrs={
                 "rows": 4,
                 "maxlength": 300,
-                "placeholder": "Aku suka kucing dan aku juga bermain game",
+                "placeholder": "Ceritakan sedikit tentang kamu",
             }),
         }
 

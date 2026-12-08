@@ -2,6 +2,7 @@
 from rest_framework import serializers
 
 from .models import Profile
+from .services import get_reputation
 
 
 class ProfileSerializer(serializers.ModelSerializer):
@@ -11,6 +12,7 @@ class ProfileSerializer(serializers.ModelSerializer):
     mode_label = serializers.CharField(source="get_mode_display", read_only=True)
     is_seller = serializers.BooleanField(source="is_seller_mode", read_only=True)
     completeness = serializers.SerializerMethodField()
+    reputation = serializers.SerializerMethodField()
 
     class Meta:
         model = Profile
@@ -30,6 +32,7 @@ class ProfileSerializer(serializers.ModelSerializer):
             "is_seller",
             "is_onboarded",
             "completeness",
+            "reputation",
             "created_at",
         ]
         read_only_fields = fields
@@ -47,3 +50,6 @@ class ProfileSerializer(serializers.ModelSerializer):
             "percent": completeness["percent"],
             "checks": [{"label": label, "done": done} for label, done in completeness["checks"]],
         }
+
+    def get_reputation(self, profile):
+        return get_reputation(profile.user)
