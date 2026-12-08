@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.test import SimpleTestCase, TestCase
 from rest_framework import exceptions
 from rest_framework.test import APIRequestFactory
@@ -49,3 +50,14 @@ class GlobalExceptionHandlerTests(TestCase):
         self.assertEqual(throttle_resp.status_code, 429)
         self.assertFalse(throttle_resp.data["status"])
         self.assertIn("30 detik", throttle_resp.data["message"])
+
+    def test_drf_throttling_and_exception_handler_configured(self):
+        drf = settings.REST_FRAMEWORK
+        self.assertIn("rest_framework.throttling.AnonRateThrottle", drf["DEFAULT_THROTTLE_CLASSES"])
+        self.assertIn("rest_framework.throttling.UserRateThrottle", drf["DEFAULT_THROTTLE_CLASSES"])
+        self.assertEqual(drf["DEFAULT_THROTTLE_RATES"]["anon"], "120/minute")
+        self.assertEqual(drf["DEFAULT_THROTTLE_RATES"]["user"], "300/minute")
+        self.assertEqual(
+            drf["EXCEPTION_HANDLER"],
+            "pinjemin.api_exceptions.custom_exception_handler",
+        )
