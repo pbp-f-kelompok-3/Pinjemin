@@ -40,6 +40,13 @@ class HelpCenterTests(TestCase):
         for fake in ("QR", "Escrow", "asuransi", "dana jaminan", "Revisi V2.3", "Online"):
             self.assertNotContains(resp, fake)
 
+    def test_privacy_policy_explains_guest_catalog_visibility_and_photo_opt_in(self):
+        resp = self.client.get(reverse("help_center:help"))
+        self.assertContains(resp, "nama SSO UI pemilik, rating, dan jumlah ulasan")
+        self.assertContains(resp, "pengunjung yang belum login")
+        self.assertContains(resp, "jika pemilik mengaktifkan pilihan itu di Edit Profil")
+        self.assertContains(resp, "Pilihan ini nonaktif secara default")
+
     def test_privacy_policy_shows_when_it_was_last_updated(self):
         resp = self.client.get(reverse("help_center:help"))
         self.assertContains(

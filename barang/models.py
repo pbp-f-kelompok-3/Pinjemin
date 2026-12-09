@@ -14,6 +14,15 @@ from django.utils.translation import gettext_lazy as _
 from categories.models import Category
 
 
+def format_owner_display_name(name):
+    words = name.split()
+    if len(words) <= 2:
+        return name
+    first_two = " ".join(words[:2])
+    initials = " ".join(f"{word[0].upper()}." for word in words[2:])
+    return f"{first_two} {initials}"
+
+
 class Kategori(models.Model):
     """
     Model Kategori Barang.
@@ -180,14 +189,19 @@ class Barang(models.Model):
         return not self.daftar_pesanan.exists()
 
     @property
+    def nama_pemilik_sso(self):
+        profile = getattr(self.pemilik, 'profile', None)
+        return (profile.full_name or '').strip() if profile else ''
+
+    @property
     def nama_pemilik_lengkap(self):
         """
         Nama lengkap asli pemilik barang (dari Profile SSO UI, get_full_name, atau username).
         Digunakan pada rincian / detail barang.
         """
-        profile = getattr(self.pemilik, 'profile', None)
-        if profile and profile.full_name and profile.full_name.strip():
-            return profile.full_name.strip()
+        sso_name = self.nama_pemilik_sso
+        if sso_name:
+            return sso_name
         full_name = self.pemilik.get_full_name().strip()
         if full_name:
             return full_name
@@ -200,13 +214,7 @@ class Barang(models.Model):
         Jika nama lebih dari 2 kata, tampilkan 2 kata pertama + inisial sisa katanya
         (misal: 'Fauzan Taqiy Santosa' -> 'Fauzan Taqiy S.').
         """
-        raw_name = self.nama_pemilik_lengkap
-        words = raw_name.split()
-        if len(words) <= 2:
-            return raw_name
-        first_two = " ".join(words[:2])
-        initials = " ".join(f"{w[0].upper()}." for w in words[2:])
-        return f"{first_two} {initials}"
+        return format_owner_display_name(self.nama_pemilik_lengkap)
 
     @property
     def tarif_formatted(self):

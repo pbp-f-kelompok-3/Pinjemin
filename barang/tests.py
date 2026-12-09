@@ -14,6 +14,7 @@ from django.utils import timezone
 from datetime import timedelta
 from decimal import Decimal
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from rest_framework.test import APIClient, APITestCase
 
@@ -593,6 +594,13 @@ class PublicCatalogAPITest(TestCase):
     url = '/barang/api/katalog/'
     fields = {'id', 'nama', 'deskripsi_ringkas', 'kategori', 'jenis_penawaran',
               'tarif_per_hari', 'foto_url', 'ketersediaan', 'area_penjemputan'}
+    list_fields = fields | {'pemilik_nama_singkat'}
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
 
     @classmethod
     def setUpTestData(cls):
@@ -632,7 +640,7 @@ class PublicCatalogAPITest(TestCase):
         self.assertEqual({row['id'] for row in rows}, {self.free.pk, self.rental.pk})
         for row in rows:
             item = Barang.objects.get(pk=row['id'])
-            self.assertEqual(set(row), self.fields)
+            self.assertEqual(set(row), self.list_fields)
             self.assertEqual(row['nama'], item.nama_barang)
             self.assertEqual(row['kategori'], {'id': self.category.pk, 'nama': self.category.name})
             self.assertEqual(row['jenis_penawaran'], item.jenis_penawaran)
@@ -645,7 +653,8 @@ class PublicCatalogAPITest(TestCase):
             self.assertEqual(row['area_penjemputan'], 'Kukusan' if item.pk == self.rental.pk else None)
             detail = self.client.get(self.detail_url(item.pk))
             self.assertEqual(detail.status_code, 200)
-            self.assertEqual(detail.json(), {**row, 'deskripsi': item.deskripsi, 'pemilik_nama': None})
+            self.assertIsNone(row.pop('pemilik_nama_singkat'))
+            self.assertEqual(detail.json(), {**row, 'deskripsi': item.deskripsi, 'pemilik_nama': None, 'pemilik': None})
 
     def test_pickup_area_requires_exact_seed_pair_without_owner_or_snapshot(self):
         cases = [
@@ -671,7 +680,39 @@ class PublicCatalogAPITest(TestCase):
                 row = next(row for row in rows if row['id'] == self.rental.pk)
                 self.assertEqual(row['area_penjemputan'], expected)
                 detail = self.client.get(self.detail_url(self.rental.pk)).json()
-                self.assertEqual(detail, {**row, 'deskripsi': self.rental.deskripsi, 'pemilik_nama': None})
+                self.assertIsNone(row.pop('pemilik_nama_singkat'))
+                self.assertEqual(detail, {**row, 'deskripsi': self.rental.deskripsi, 'pemilik_nama': None, 'pemilik': None})
+
+    def test_list_formats_only_the_eligible_sso_name_without_reputation_queries(self):
+        self.owner.email = 'private@example.test'
+        self.owner.first_name = 'Account fallback'
+        self.owner.save(update_fields=['email', 'first_name'])
+        profile = Profile.objects.create(
+            user=self.owner, is_onboarded=True, npm='2506620210', phone='081234567890',
+        )
+        for name, onboarded, deactivated, expected in (
+            ('Ayu', True, None, 'Ayu'),
+            ('Ayu Putri', True, None, 'Ayu Putri'),
+            ('  Ayu   Putri lestari Sari  ', True, None, 'Ayu Putri L. S.'),
+            ('   ', True, None, None),
+            ('Ayu Putri Lestari', False, None, None),
+            ('Ayu Putri Lestari', True, timezone.now(), None),
+        ):
+            with self.subTest(name=name, onboarded=onboarded, deactivated=deactivated):
+                Profile.objects.filter(pk=profile.pk).update(
+                    full_name=name, is_onboarded=onboarded, deactivated_at=deactivated,
+                )
+                with patch('barang.serializers.get_reputation') as reputation:
+                    guest = self.client.get(self.url)
+                    reputation.assert_not_called()
+                self.assertEqual(guest.status_code, 200)
+                self.assertEqual([row['pemilik_nama_singkat'] for row in guest.json()['results']], [expected, expected])
+                for value in (self.owner.username, self.owner.email, self.owner.first_name, profile.npm, profile.phone):
+                    self.assertNotContains(guest, value)
+                with self.subTest(session='signed in'):
+                    client = Client()
+                    client.force_login(self.borrower)
+                    self.assertEqual(client.get(self.url).json(), guest.json())
 
     def test_public_payload_is_identical_for_guest_owner_and_borrower(self):
         urls = (self.url, self.detail_url(self.rental.pk), self.detail_url(self.free.pk))
@@ -820,7 +861,7 @@ class PublicCatalogAPITest(TestCase):
             with self.subTest(params=params):
                 response = self.client.get(self.url, params)
                 self.assertEqual(response.status_code, 400)
-                self.assertIsInstance(response.json()[field][0], str)
+                self.assertIsInstance(response.json()['errors'][field][0], str)
                 self.assertEqual(self.client.get(reverse('home'), params).status_code, 200)
         for page in ('bad', '0', '2'):
             self.assertEqual(self.client.get(self.url, {'page': page}).status_code, 404)
@@ -839,20 +880,76 @@ class PublicCatalogAPITest(TestCase):
         self.assertIn({'id': last.pk, 'nama': 'Tripod'}, rows)
         self.assertEqual(self.client.get(reverse('barang:api_pilihan_barang')).status_code, 403)
 
-    def test_detail_never_exposes_owner_identity_even_with_onboarded_profile(self):
+    def test_detail_exposes_only_the_public_summary_for_guest_and_signed_in_users(self):
+        self.owner.email = 'private@example.com'
+        self.owner.save(update_fields=['email'])
         Profile.objects.create(
-            user=self.owner, full_name='Nama Profil Privat', is_onboarded=True,
+            user=self.owner, full_name='  Nama dari SSO  ', is_onboarded=True,
             npm='2506620210', phone='081234567890', accepted_privacy_at=timezone.now(),
-            photo='profile_photos/private.jpg',
+            bio='Private bio', location='Private profile location', photo='profile_photos/private.jpg',
         )
         guest = self.client.get(self.detail_url(self.rental.pk))
-        self.assertEqual(set(guest.json()), self.fields | {'deskripsi', 'pemilik_nama'})
+        self.assertEqual(set(guest.json()), self.fields | {'deskripsi', 'pemilik_nama', 'pemilik'})
         self.assertIsNone(guest.json()['pemilik_nama'])
-        for value in (self.owner.username, 'Nama Profil Privat', '2506620210', '081234567890', 'private.jpg'):
+        self.assertEqual(guest.json()['pemilik'], {
+            'nama': 'Nama dari SSO', 'foto_url': None, 'rating': None, 'jumlah_ulasan': 0,
+        })
+        for value in (self.owner.username, self.owner.email, '2506620210', '081234567890',
+                      'Private bio', 'Private profile location', 'private.jpg'):
             self.assertNotContains(guest, value)
         for account in (self.owner, self.borrower):
             self.client.force_login(account)
             self.assertEqual(self.client.get(self.detail_url(self.rental.pk)).json(), guest.json())
+        for row in self.client.get(self.url).json()['results']:
+            self.assertEqual(set(row), self.list_fields)
+
+    def test_detail_uses_generic_name_if_sso_name_is_blank(self):
+        Profile.objects.create(user=self.owner, full_name='  ', is_onboarded=True, npm='2506620210')
+        summary = self.client.get(self.detail_url(self.rental.pk)).json()['pemilik']
+        self.assertEqual(summary['nama'], 'Pemilik barang')
+
+    def test_detail_omits_summary_for_non_onboarded_or_deactivated_profile(self):
+        profile = Profile.objects.create(user=self.owner, full_name='Nama dari SSO')
+        url = self.detail_url(self.rental.pk)
+        self.assertIsNone(self.client.get(url).json()['pemilik'])
+        Profile.objects.filter(pk=profile.pk).update(is_onboarded=True, deactivated_at=timezone.now())
+        self.assertIsNone(self.client.get(url).json()['pemilik'])
+
+    def test_detail_returns_rounded_reputation_across_the_owners_items_without_review_text(self):
+        Profile.objects.create(user=self.owner, is_onboarded=True)
+        now = timezone.now()
+        for item, rating in ((self.free, 5), (self.free, 4), (self.rental, 4), (self.rental, 4)):
+            order = Pesanan.objects.create(
+                pemilik=self.owner, peminjam=self.borrower, barang=item, nama_barang=item.nama_barang,
+                mulai=now - timedelta(days=2), selesai=now - timedelta(days=1), durasi=1,
+                status=Pesanan.Status.COMPLETED,
+            )
+            Ulasan.objects.create(
+                pesanan=order, pemilik=self.owner, peminjam=self.borrower, barang=item,
+                rating=rating, komentar='Private review text',
+            )
+        response = self.client.get(self.detail_url(self.rental.pk))
+        self.assertNotContains(response, 'Private review text')
+        self.assertEqual(response.json()['pemilik'], {
+            'nama': 'Pemilik barang', 'foto_url': None, 'rating': 4.3, 'jumlah_ulasan': 4,
+        })
+
+    def test_detail_only_links_safe_same_origin_photo_after_opt_in(self):
+        profile = Profile.objects.create(user=self.owner, is_onboarded=True, show_photo_in_public_catalog=True)
+        url = self.detail_url(self.rental.pk)
+        self.assertIsNone(self.client.get(url).json()['pemilik']['foto_url'])
+        Profile.objects.filter(pk=profile.pk).update(photo='profile_photos/profile image.jpg')
+        self.assertEqual(self.client.get(url).json()['pemilik']['foto_url'],
+                         '/media/profile_photos/profile%20image.jpg')
+        with override_settings(MEDIA_URL='https://storage.example.com/media/'):
+            self.assertIsNone(self.client.get(url).json()['pemilik']['foto_url'])
+        storage = Profile._meta.get_field('photo').storage
+        for unsafe_url in ('//storage.example.com/avatar.jpg', '/\\storage.example.com/avatar.jpg',
+                           '/%2fstorage.example.com/avatar.jpg', '/media/%2e%2e/other.jpg'):
+            with self.subTest(url=unsafe_url), patch.object(storage, 'url', return_value=unsafe_url):
+                self.assertIsNone(self.client.get(url).json()['pemilik']['foto_url'])
+        Profile.objects.filter(pk=profile.pk).update(show_photo_in_public_catalog=False)
+        self.assertIsNone(self.client.get(url).json()['pemilik']['foto_url'])
 
     def test_action_context_requires_session_and_does_not_cross_accounts(self):
         profile = Profile.objects.create(user=self.owner, is_onboarded=True)

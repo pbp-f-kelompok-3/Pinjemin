@@ -211,6 +211,43 @@ class MeApiTests(TestCase):
         self.assertEqual(profile["completeness"]["checks"][1], {"label": "Nomor WhatsApp", "done": True})
         self.assertIn("csrftoken", resp.cookies)
 
+    def test_catalog_photo_choice_through_multipart_edit_is_session_csrf_protected(self):
+        user, profile = make_user()
+        _, other_profile = make_user(username="other", npm="2506620211")
+        client = Client(enforce_csrf_checks=True)
+        me_url = reverse("accounts:api_me")
+        edit_url = reverse("accounts:profile_edit")
+        field = "show_photo_in_public_catalog"
+        payload = {"phone": "08123456789", field: "true", "user": other_profile.user_id}
+
+        response = self.client.post(edit_url, payload)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("accounts:login"), response["Location"])
+        client.force_login(user)
+        response = client.get(me_url)
+        self.assertIs(response.json()["profile"][field], False)
+        headers = {"HTTP_X_CSRFTOKEN": response.cookies["csrftoken"].value}
+        self.assertEqual(client.post(edit_url, payload).status_code, 403)
+        profile.refresh_from_db()
+        self.assertFalse(profile.show_photo_in_public_catalog)
+        self.assertEqual(client.post(edit_url, payload, **headers).status_code, 302)
+        self.assertIs(client.get(me_url).json()["profile"][field], True)
+        other_profile.refresh_from_db()
+        self.assertFalse(other_profile.show_photo_in_public_catalog)
+
+        legacy_payload = {"phone": "08123456789", "bio": "Updated from an older app"}
+        self.assertEqual(client.post(edit_url, legacy_payload, **headers).status_code, 302)
+        updated = client.get(me_url).json()["profile"]
+        self.assertEqual(updated["bio"], legacy_payload["bio"])
+        self.assertIs(updated[field], True)
+
+        response = client.post(edit_url, {**legacy_payload, field: "unexpected"}, **headers)
+        self.assertIn(field, response.context["form"].errors)
+        self.assertIs(client.get(me_url).json()["profile"][field], True)
+
+        self.assertEqual(client.post(edit_url, {**legacy_payload, field: "false"}, **headers).status_code, 302)
+        self.assertIs(client.get(me_url).json()["profile"][field], False)
+
     def test_creates_missing_profile(self):
         user = User.objects.create_user(username="tanpaprofil", password="x")
         self.client.force_login(user)

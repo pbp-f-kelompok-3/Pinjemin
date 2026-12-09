@@ -5,13 +5,17 @@
 @framework: Django REST Framework
 """
 
+from urllib.parse import unquote
+
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.text import Truncator
 from rest_framework import serializers
 
+from accounts.services import get_reputation
+
 from .forms import BarangEditForm, BarangForm
-from .models import Barang
+from .models import Barang, format_owner_display_name
 from .services import public_pickup_area, save_item_with_pickup
 
 
@@ -48,12 +52,59 @@ class CatalogItemSerializer(serializers.Serializer):
         return public_pickup_area(item.lokasi)
 
 
+def _public_owner_profile(item):
+    profile = getattr(item.pemilik, 'profile', None)
+    if profile and profile.is_onboarded and not profile.is_deactivated:
+        return profile
+    return None
+
+
+class CatalogListItemSerializer(CatalogItemSerializer):
+    pemilik_nama_singkat = serializers.SerializerMethodField()
+
+    def get_pemilik_nama_singkat(self, item):
+        if _public_owner_profile(item) is None:
+            return None
+        name = item.nama_pemilik_sso
+        return format_owner_display_name(name) if name else None
+
+
+def _public_owner_photo_url(profile):
+    if not profile.show_photo_in_public_catalog or not profile.photo:
+        return None
+    try:
+        url = profile.photo.url
+    except (ValueError, NotImplementedError):
+        return None
+    if not url or not url.startswith('/') or '?' in url or '#' in url:
+        return None
+    path = unquote(url)
+    if (path.startswith('//') or '\\' in path or
+            any(ord(char) < 32 or char == '\x7f' for char in path) or
+            any(part in ('.', '..') for part in path.split('/'))):
+        return None
+    return url
+
+
 class CatalogDetailSerializer(CatalogItemSerializer):
     deskripsi = serializers.CharField()
     pemilik_nama = serializers.SerializerMethodField()
+    pemilik = serializers.SerializerMethodField()
 
     def get_pemilik_nama(self, item):
         return None
+
+    def get_pemilik(self, item):
+        profile = _public_owner_profile(item)
+        if profile is None:
+            return None
+        reputation = get_reputation(item.pemilik)
+        return {
+            'nama': item.nama_pemilik_sso or 'Pemilik barang',
+            'foto_url': _public_owner_photo_url(profile),
+            'rating': reputation['rating'],
+            'jumlah_ulasan': reputation['review_count'],
+        }
 
 
 class BarangSerializer(serializers.ModelSerializer):

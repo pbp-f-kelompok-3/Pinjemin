@@ -582,6 +582,23 @@ class ProfileViewTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Edit Profil")
 
+    def test_edit_catalog_checkbox_sends_explicit_values_and_reflects_saved_choice(self):
+        url = reverse("accounts:profile_edit")
+        field = "show_photo_in_public_catalog"
+        response = self.client.get(url)
+        self.assertContains(response, "pengunjung yang belum login")
+        self.assertContains(response, f'<input type="hidden" name="{field}" value="false">', html=True)
+        self.assertContains(response, f'<input type="checkbox" name="{field}" value="true" '
+                                     f'aria-describedby="catalog-privacy-hint" id="id_{field}">', html=True)
+        for values, expected in ((["false", "true"], True), (["false"], False)):
+            with self.subTest(values=values):
+                response = self.client.post(url, {"phone": "08123456789", field: values})
+                self.assertRedirects(response, reverse("accounts:profile"), fetch_redirect_response=False)
+                self.profile.refresh_from_db()
+                self.assertIs(self.profile.show_photo_in_public_catalog, expected)
+                checkbox = str(self.client.get(url).context["form"][field])
+                self.assertEqual(" checked" in checkbox, expected)
+
     def test_edit_valid(self):
         resp = self.client.post(reverse("accounts:profile_edit"), {
             "phone": "0812 3456 7890", "location": "Perpusat", "bio": "Halo semua",

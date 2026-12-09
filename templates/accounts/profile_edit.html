@@ -54,6 +54,17 @@
           </div>
         </section>
 
+        <section class="pf-form__section">
+          <h3 class="pf-form__title">Katalog Publik</h3>
+          <p class="pf-hint" id="catalog-privacy-hint">Nama SSO UI, rating, dan jumlah ulasanmu terlihat di detail barang aktif, termasuk oleh pengunjung yang belum login.</p>
+          <input type="hidden" name="show_photo_in_public_catalog" value="false">
+          <label class="pf-check">
+            {{ form.show_photo_in_public_catalog }}
+            <span>Tampilkan juga foto profil saya di detail barang katalog publik</span>
+          </label>
+          {% if form.show_photo_in_public_catalog.errors %}<p class="pf-error">{{ form.show_photo_in_public_catalog.errors.0 }}</p>{% endif %}
+        </section>
+
         <!-- SSO data: read-only, shown as text so it does not look editable -->
         <section class="pf-form__section">
           <h3 class="pf-form__title">Data dari SSO UI</h3>

@@ -32,7 +32,7 @@ from rest_framework.response import Response
 import urllib.parse
 import math
 from .serializers import (
-    BarangSerializer, BarangWriteSerializer, CatalogCategorySerializer, CatalogDetailSerializer, CatalogItemSerializer,
+    BarangSerializer, BarangWriteSerializer, CatalogCategorySerializer, CatalogDetailSerializer, CatalogListItemSerializer,
 )
 from .models import Barang, Kategori, Lokasi
 from categories.models import Category
@@ -478,14 +478,14 @@ class CatalogPagination(PageNumberPagination):
 class PublicCatalogList(ListAPIView):
     authentication_classes = []
     permission_classes = [AllowAny]
-    serializer_class = CatalogItemSerializer
+    serializer_class = CatalogListItemSerializer
     pagination_class = CatalogPagination
 
     def get_queryset(self):
         filters, errors = parse_catalog_filters(self.request.query_params)
         if errors:
             raise ApiValidationError({key: [message] for key, message in errors.items()})
-        return filter_public_catalog(**filters)
+        return filter_public_catalog(**filters).select_related('pemilik__profile')
 
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
@@ -504,7 +504,7 @@ class PublicCatalogCategories(ListAPIView):
 class PublicCatalogDetail(RetrieveAPIView):
     authentication_classes = []
     permission_classes = [AllowAny]
-    queryset = public_catalog()
+    queryset = public_catalog().select_related('pemilik__profile')
     serializer_class = CatalogDetailSerializer
 
 
