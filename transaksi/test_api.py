@@ -49,6 +49,7 @@ class OrderAPITests(TestCase):
         self.assertEqual(Pesanan.objects.count(), 1)
         self.assertEqual(set(draft["actions"]), {"edit", "delete", "submit"})
         self.assertIsNone(draft["pickup_location"])
+        self.assertIsNone(draft["whatsapp_url"])
         self.api.force_login(self.owner)
         self.assertEqual(self.api.get(self.order_url(draft)).status_code, 404)
         self.assertEqual(self.api.get(self.orders).json()["results"], [])

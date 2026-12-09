@@ -1,3 +1,5 @@
+import urllib.parse
+
 from rest_framework import serializers
 
 from .models import Pesanan
@@ -20,6 +22,7 @@ class PesananSerializer(serializers.ModelSerializer):
     payment_status = serializers.SerializerMethodField()
     refund_status = serializers.SerializerMethodField()
     pickup_location = serializers.SerializerMethodField()
+    whatsapp_url = serializers.SerializerMethodField()
     actions = serializers.SerializerMethodField()
     stage = serializers.CharField(source="tahap_pesanan")
 
@@ -27,9 +30,9 @@ class PesananSerializer(serializers.ModelSerializer):
         model = Pesanan
         fields = (
             "id", "item_name", "role", "partner_name", "status", "stage",
-            "payment_status", "refund_status", "pickup_location", "actions",
-            "mulai", "selesai", "durasi", "tarif_per_hari", "total", "created_at",
-            "batas_bayar", "diterima_at", "alasan_pembatalan",
+            "payment_status", "refund_status", "pickup_location", "whatsapp_url",
+            "actions", "mulai", "selesai", "durasi", "tarif_per_hari", "total",
+            "created_at", "batas_bayar", "diterima_at", "alasan_pembatalan",
         )
 
     def get_role(self, order):
@@ -52,6 +55,33 @@ class PesananSerializer(serializers.ModelSerializer):
             return None
         location = order.lokasi_snapshot
         return " · ".join(filter(None, (location.get("label"), location.get("alamat"), location.get("patokan"))))
+
+    def get_whatsapp_url(self, order):
+        if order.status == Pesanan.Status.DRAFT:
+            return None
+        user = self.context["user"]
+        is_borrower = order.peminjam_id == user.pk
+        counterparty = order.pemilik if is_borrower else order.peminjam
+        profile = getattr(counterparty, "profile", None)
+        raw_digits = "".join(c for c in (profile.phone if profile else "") if c.isdigit())
+        if raw_digits.startswith("0"):
+            phone = "62" + raw_digits[1:]
+        elif raw_digits.startswith("62"):
+            phone = raw_digits
+        elif raw_digits:
+            phone = "62" + raw_digits
+        else:
+            return None
+        snapshot = order.lokasi_snapshot if isinstance(order.lokasi_snapshot, dict) else {}
+        loc_label = snapshot.get("label") or snapshot.get("alamat") or "titik temu kampus"
+        counterparty_name = counterparty.get_full_name() or counterparty.get_username()
+        sender_name = user.get_full_name() or user.get_username()
+        wa_msg = (
+            f"Halo {counterparty_name}, saya {sender_name} "
+            f"({'peminjam' if is_borrower else 'pemilik'}) barang '{order.nama_barang}' di Pinjemin UI. "
+            f"Mari koordinasikan serah terima barang di {loc_label}."
+        )
+        return f"https://wa.me/{phone}?text={urllib.parse.quote(wa_msg)}"
 
     def get_actions(self, order):
         status = Pesanan.Status
