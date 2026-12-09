@@ -1,6 +1,8 @@
 """DRF serializers for the Pinjemin Flutter app."""
 from rest_framework import serializers
 
+from transaksi.models import Ulasan
+
 from .models import Profile
 from .services import get_reputation
 
@@ -13,6 +15,7 @@ class ProfileSerializer(serializers.ModelSerializer):
     is_seller = serializers.BooleanField(source="is_seller_mode", read_only=True)
     completeness = serializers.SerializerMethodField()
     reputation = serializers.SerializerMethodField()
+    reviews = serializers.SerializerMethodField()
 
     class Meta:
         model = Profile
@@ -34,6 +37,7 @@ class ProfileSerializer(serializers.ModelSerializer):
             "is_onboarded",
             "completeness",
             "reputation",
+            "reviews",
             "created_at",
         ]
         read_only_fields = fields
@@ -54,3 +58,23 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     def get_reputation(self, profile):
         return get_reputation(profile.user)
+
+    def get_reviews(self, profile):
+        qs = (
+            Ulasan.objects.filter(pemilik=profile.user)
+            .select_related("peminjam__profile", "barang")
+            .order_by("-created_at")[:20]
+        )
+        return [
+            {
+                "reviewer_name": (
+                    getattr(getattr(u.peminjam, "profile", None), "full_name", "")
+                    or u.peminjam.username
+                ),
+                "item_name": u.barang.nama_barang,
+                "rating": u.rating,
+                "komentar": u.komentar,
+                "created_at": u.created_at.isoformat(),
+            }
+            for u in qs
+        ]
