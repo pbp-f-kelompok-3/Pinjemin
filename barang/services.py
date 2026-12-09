@@ -8,18 +8,20 @@ from .models import Barang, Lokasi
 
 
 _PUBLIC_PICKUP_AREAS = {
-    ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI'): 'Kutek UI',
-    ('Area Kukusan III (Kukusan, Beji)', 'Kukel'): 'Kukusan',
-    ('Area Barel UI (Bawah Rel Pocin)', 'Barel UI'): 'Pondok Cina',
-    ('Area Pocin (Pondok Cina)', 'Pocin'): 'Pondok Cina',
-    ('Area Lingkungan Kampus UI Depok', 'Depok'): 'Kampus UI',
+    ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI'),
+    ('Area Kukusan III (Kukusan, Beji)', 'Kukel'),
+    ('Area Barel UI (Bawah Rel Pocin)', 'Barel UI'),
+    ('Area Pocin (Pondok Cina)', 'Pocin'),
+    ('Area Lingkungan Kampus UI Depok', 'Depok'),
 }
 
 
 def public_pickup_area(location):
     if location.owner_id is not None or location.is_pickup_snapshot:
         return None
-    return _PUBLIC_PICKUP_AREAS.get((location.nama_area, location.short_label))
+    if (location.nama_area, location.short_label) in _PUBLIC_PICKUP_AREAS:
+        return location.short_label
+    return None
 
 
 def public_catalog():
