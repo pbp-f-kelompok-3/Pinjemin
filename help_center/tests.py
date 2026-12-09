@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils.html import strip_tags
 
 from accounts.models import Profile
 
@@ -37,8 +38,17 @@ class HelpCenterTests(TestCase):
 
     def test_no_features_that_do_not_exist(self):
         resp = self.client.get(reverse("help_center:help"))
+        self.assertEqual(resp.status_code, 200)
+        text = strip_tags(resp.content.decode(resp.charset))
         for fake in ("QR", "Escrow", "asuransi", "dana jaminan", "Revisi V2.3", "Online"):
-            self.assertNotContains(resp, fake)
+            self.assertNotIn(fake, text)
+
+    def test_privacy_policy_explains_guest_catalog_visibility_and_photo_opt_in(self):
+        resp = self.client.get(reverse("help_center:help"))
+        self.assertContains(resp, "nama SSO UI pemilik, rating, dan jumlah ulasan")
+        self.assertContains(resp, "pengunjung yang belum login")
+        self.assertContains(resp, "jika pemilik mengaktifkan pilihan itu di Edit Profil")
+        self.assertContains(resp, "Pilihan ini nonaktif secara default")
 
     def test_privacy_policy_shows_when_it_was_last_updated(self):
         resp = self.client.get(reverse("help_center:help"))

@@ -27,6 +27,7 @@ class ProfileSerializer(serializers.ModelSerializer):
             "bio",
             "location",
             "photo_url",
+            "show_photo_in_public_catalog",
             "mode",
             "mode_label",
             "is_seller",

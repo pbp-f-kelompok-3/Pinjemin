@@ -69,12 +69,35 @@ class OnboardingForm(BaseProfileForm):
         fields = ["photo", "phone", "location", "bio", "mode"]
 
 
+class ExplicitBooleanCheckbox(forms.CheckboxInput):
+    def __init__(self, attrs=None):
+        super().__init__(attrs, check_test=lambda value: value is True or value == "true")
+
+    def format_value(self, value):
+        return "true"
+
+    def value_from_datadict(self, data, files, name):
+        value = data.get(name)
+        return value.lower() if isinstance(value, str) else value
+
+
 class ProfileEditForm(BaseProfileForm):
 
     remove_photo = forms.BooleanField(required=False)
+    show_photo_in_public_catalog = forms.TypedChoiceField(
+        choices=(("true", "Ya"), ("false", "Tidak")),
+        coerce=lambda value: value == "true",
+        empty_value=None,
+        required=False,
+        widget=ExplicitBooleanCheckbox(attrs={"aria-describedby": "catalog-privacy-hint"}),
+    )
 
     class Meta(BaseProfileForm.Meta):
-        fields = ["photo", "phone", "location", "bio"]
+        fields = ["photo", "phone", "location", "bio", "show_photo_in_public_catalog"]
+
+    def clean_show_photo_in_public_catalog(self):
+        value = self.cleaned_data["show_photo_in_public_catalog"]
+        return self.instance.show_photo_in_public_catalog if value is None else value
 
     def save(self, commit=True):
         profile = super().save(commit=False)

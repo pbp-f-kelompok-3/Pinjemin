@@ -24,6 +24,7 @@ class Profile(models.Model):
     bio = models.TextField(max_length=300, blank=True)
     location = models.CharField(max_length=100, blank=True)
     photo = models.ImageField(upload_to="profile_photos/", blank=True, null=True)
+    show_photo_in_public_catalog = models.BooleanField(default=False)
 
     mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.RENTER)
     is_onboarded = models.BooleanField(default=False)
