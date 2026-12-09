@@ -650,7 +650,7 @@ class PublicCatalogAPITest(TestCase):
             self.assertTrue(row['deskripsi_ringkas'].startswith('Kondisi sangat baik.'))
             self.assertLess(len(row['deskripsi_ringkas']), len(item.deskripsi))
             self.assertEqual(row['ketersediaan'], 'tersedia')
-            self.assertEqual(row['area_penjemputan'], 'Kukusan' if item.pk == self.rental.pk else None)
+            self.assertEqual(row['area_penjemputan'], 'Kukel' if item.pk == self.rental.pk else None)
             detail = self.client.get(self.detail_url(item.pk))
             self.assertEqual(detail.status_code, 200)
             self.assertIsNone(row.pop('pemilik_nama_singkat'))
@@ -678,9 +678,9 @@ class PublicCatalogAPITest(TestCase):
     def test_pickup_area_requires_exact_seed_pair_without_owner_or_snapshot(self):
         cases = [
             ('Area Kutek UI (Kukusan Teknik)', 'Kutek UI', {}, 'Kutek UI'),
-            ('Area Barel UI (Bawah Rel Pocin)', 'Barel UI', {}, 'Pondok Cina'),
-            ('Area Pocin (Pondok Cina)', 'Pocin', {}, 'Pondok Cina'),
-            ('Area Lingkungan Kampus UI Depok', 'Depok', {}, 'Kampus UI'),
+            ('Area Barel UI (Bawah Rel Pocin)', 'Barel UI', {}, 'Barel UI'),
+            ('Area Pocin (Pondok Cina)', 'Pocin', {}, 'Pocin'),
+            ('Area Lingkungan Kampus UI Depok', 'Depok', {}, 'Depok'),
             ('Unknown legacy area', 'Unknown label', {}, None),
             ('Unknown legacy area', 'Kutek UI', {}, None),
             ('Area Kutek UI (Kukusan Teknik)', 'Pocin', {}, None),
@@ -710,6 +710,22 @@ class PublicCatalogAPITest(TestCase):
                         'lokasi_peta': None,
                     },
                 )
+
+    def test_private_pickup_near_campus_has_no_public_label(self):
+        Lokasi.objects.filter(pk=self.free.lokasi_id).update(
+            latitude=Decimal('-6.359876'), longitude=Decimal('106.831234'),
+        )
+        listing = self.client.get(self.url)
+        detail = self.client.get(self.detail_url(self.free.pk))
+        row = next(row for row in listing.json()['results'] if row['id'] == self.free.pk)
+        self.assertIsNone(row['area_penjemputan'])
+        self.assertEqual(detail.json()['area_penjemputan'], row['area_penjemputan'])
+        self.assertEqual(detail.json()['lokasi_peta']['label'], row['area_penjemputan'])
+        self.assertNotIn('lokasi_peta', row)
+        for response in (listing, detail):
+            for private in ('Private label', 'Private pickup', 'Private address',
+                            '-6.359876', '106.831234'):
+                self.assertNotContains(response, private)
 
     def test_list_formats_only_the_eligible_sso_name_without_reputation_queries(self):
         self.owner.email = 'private@example.test'
@@ -803,7 +819,7 @@ class PublicCatalogAPITest(TestCase):
             first = self.client.get(self.url).json()
         with self.assertNumQueries(1):
             detail = self.client.get(self.detail_url(self.rental.pk)).json()
-        self.assertEqual(detail['area_penjemputan'], 'Kukusan')
+        self.assertEqual(detail['area_penjemputan'], 'Kukel')
         self.assertEqual(set(first), {'count', 'next', 'previous', 'results'})
         self.assertEqual(first['count'], 23)
         self.assertIsNone(first['previous'])
