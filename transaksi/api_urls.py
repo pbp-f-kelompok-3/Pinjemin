@@ -8,6 +8,6 @@ urlpatterns = [
     path("pesanan/<uuid:pk>/", OrderDetail.as_view(), name="detail"),
     *[
         path(f"pesanan/<uuid:pk>/{action}/", OrderAction.as_view(action=action), name=action)
-        for action in ("submit", "cancel", "receive", "return", "pay", "check-payment")
+        for action in ("submit", "cancel", "receive", "return", "pay", "check-payment", "review")
     ],
 ]

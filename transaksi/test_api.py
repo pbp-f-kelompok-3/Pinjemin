@@ -118,3 +118,31 @@ class OrderAPITests(TestCase):
         paid = self.api.post(self.order_url(draft, "check-payment")).json()
         self.assertEqual(paid["status"], Pesanan.Status.CONFIRMED)
         self.assertIn("receive", paid["actions"])
+
+        # Setelah diterima dan dikembalikan (selesai), check-payment hilang dan ulasan tersedia.
+        self.assertEqual(self.api.post(self.order_url(draft, "receive")).status_code, 200)
+        self.api.force_login(self.owner)
+        completed_owner = self.api.post(self.order_url(draft, "return")).json()
+        self.assertEqual(completed_owner["status"], Pesanan.Status.COMPLETED)
+        self.assertNotIn("check-payment", completed_owner["actions"])
+        self.assertEqual(
+            self.api.post(self.order_url(draft, "review"), {"rating": 5, "komentar": "Bagus"}, format="json").status_code,
+            400,
+        )
+
+        self.api.force_login(self.borrower)
+        completed_borrower = self.api.get(self.order_url(draft)).json()
+        self.assertNotIn("check-payment", completed_borrower["actions"])
+        self.assertIn("review", completed_borrower["actions"])
+        reviewed = self.api.post(
+            self.order_url(draft, "review"),
+            {"rating": 5, "komentar": "Barang terawat dan pemilik ramah."},
+            format="json",
+        ).json()
+        self.assertEqual(reviewed["review"]["rating"], 5)
+        self.assertEqual(reviewed["review"]["komentar"], "Barang terawat dan pemilik ramah.")
+        self.assertNotIn("review", reviewed["actions"])
+        # Website detail juga menyembunyikan tombol Periksa status pembayaran saat selesai.
+        web_detail = self.api.get(reverse("transaksi:detail", args=[draft["id"]]))
+        self.assertEqual(web_detail.status_code, 200)
+        self.assertNotContains(web_detail, "Periksa status pembayaran")

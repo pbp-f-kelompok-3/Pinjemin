@@ -93,7 +93,7 @@
     {% if order.status == 'menunggu_pembayaran' %}
       <form method="post" action="{% url 'transaksi:bayar' order.pk %}">{% csrf_token %}<button class="tr-button" type="submit" data-pay>Bayar melalui Midtrans</button></form>
     {% endif %}
-    {% if order.status != 'draft' and order.total %}
+    {% if order.status != 'draft' and order.status != 'selesai' and order.total %}
       <form method="post" action="{% url 'transaksi:periksa' order.pk %}">{% csrf_token %}<button class="tr-button tr-secondary" type="submit">Periksa status pembayaran</button></form>
     {% endif %}
     {% if order.bisa_dibatalkan %}<a class="tr-button tr-danger" href="{% url 'transaksi:batalkan' order.pk %}">Batalkan pesanan</a>{% endif %}
@@ -104,8 +104,10 @@
       </a>
     {% endif %}
   {% else %}
-    {% if order.status != 'draft' and order.total %}
+    {% if order.status != 'draft' and order.status != 'selesai' and order.total %}
       <form method="post" action="{% url 'transaksi:periksa' order.pk %}">{% csrf_token %}<button class="tr-button tr-secondary" type="submit">Periksa status pembayaran</button></form>
+    {% endif %}
+    {% if order.status != 'draft' and order.total %}
       <a class="tr-button tr-secondary" href="{% url 'transaksi:pendapatan' %}">Pendapatan Saya</a>
     {% endif %}
     {% if order.status == 'dikonfirmasi' and order.diterima_at %}

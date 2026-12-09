@@ -13,7 +13,7 @@ from barang.models import Barang
 
 from . import gateway, services
 from .api_serializers import DraftSerializer, JadwalSerializer, PesananSerializer
-from .models import Pembayaran, Pesanan
+from .models import Pembayaran, Pesanan, Ulasan
 
 
 class OrderSessionAuthentication(SessionAuthentication):
@@ -38,7 +38,7 @@ class OrderAPI(APIView):
         user = request.user
         return Pesanan.objects.filter(
             Q(peminjam=user) | Q(pemilik=user) & ~Q(status=Pesanan.Status.DRAFT)
-        ).select_related("pemilik", "peminjam").prefetch_related(
+        ).select_related("pemilik", "peminjam", "ulasan").prefetch_related(
             Prefetch("pembayaran", Pembayaran.objects.filter(aktif=True), to_attr="active_payments"),
             Prefetch("pembayaran", Pembayaran.objects.exclude(refund_status=Pembayaran.Refund.NONE),
                      to_attr="refund_payments"),
@@ -126,4 +126,31 @@ class OrderAction(OrderDetail):
         elif self.action == "check-payment":
             warning = reconcile_payments(order.pembayaran.all())
             services.maintain_orders()
+        elif self.action == "review":
+            if order.peminjam_id != request.user.pk:
+                raise ValidationError("Hanya peminjam yang dapat memberikan ulasan.")
+            if order.status != Pesanan.Status.COMPLETED:
+                raise ValidationError("Ulasan hanya dapat diberikan setelah transaksi selesai.")
+            if hasattr(order, "ulasan"):
+                raise ValidationError("Kamu sudah memberikan ulasan untuk pesanan ini.")
+            raw_rating = request.data.get("rating")
+            komentar = str(request.data.get("komentar", "")).strip()
+            try:
+                rating = int(raw_rating)
+            except (TypeError, ValueError):
+                raise ValidationError("Rating harus berupa angka 1 sampai 5.")
+            if rating < 1 or rating > 5:
+                raise ValidationError("Rating harus antara 1 sampai 5 bintang.")
+            if not komentar:
+                raise ValidationError("Tuliskan komentar ulasan terlebih dahulu.")
+            if len(komentar) > 1000:
+                raise ValidationError("Komentar maksimal 1000 karakter.")
+            Ulasan.objects.create(
+                pesanan=order,
+                peminjam=request.user,
+                pemilik=order.pemilik,
+                barang=order.barang,
+                rating=rating,
+                komentar=komentar,
+            )
         return self.updated(request, pk, warning)

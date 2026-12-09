@@ -23,6 +23,7 @@ class PesananSerializer(serializers.ModelSerializer):
     refund_status = serializers.SerializerMethodField()
     pickup_location = serializers.SerializerMethodField()
     whatsapp_url = serializers.SerializerMethodField()
+    review = serializers.SerializerMethodField()
     actions = serializers.SerializerMethodField()
     stage = serializers.CharField(source="tahap_pesanan")
 
@@ -31,8 +32,8 @@ class PesananSerializer(serializers.ModelSerializer):
         fields = (
             "id", "item_name", "role", "partner_name", "status", "stage",
             "payment_status", "refund_status", "pickup_location", "whatsapp_url",
-            "actions", "mulai", "selesai", "durasi", "tarif_per_hari", "total",
-            "created_at", "batas_bayar", "diterima_at", "alasan_pembatalan",
+            "review", "actions", "mulai", "selesai", "durasi", "tarif_per_hari",
+            "total", "created_at", "batas_bayar", "diterima_at", "alasan_pembatalan",
         )
 
     def get_role(self, order):
@@ -83,6 +84,19 @@ class PesananSerializer(serializers.ModelSerializer):
         )
         return f"https://wa.me/{phone}?text={urllib.parse.quote(wa_msg)}"
 
+    def get_review(self, order):
+        try:
+            ulasan = order.ulasan
+        except Exception:
+            return None
+        if ulasan is None:
+            return None
+        return {
+            "rating": ulasan.rating,
+            "komentar": ulasan.komentar,
+            "created_at": ulasan.created_at.isoformat(),
+        }
+
     def get_actions(self, order):
         status = Pesanan.Status
         if self.get_role(order) == "owner":
@@ -92,10 +106,16 @@ class PesananSerializer(serializers.ModelSerializer):
         actions = []
         if order.status == status.WAITING and order.bisa_diubah:
             actions += ["edit", "pay"]
-        if order.active_payments and order.active_payments[0].gateway_started:
+        if (
+            order.status != status.COMPLETED
+            and order.active_payments
+            and order.active_payments[0].gateway_started
+        ):
             actions.append("check-payment")
         if order.bisa_dibatalkan:
             actions.append("cancel")
         if order.status == status.CONFIRMED and not order.diterima_at:
             actions.append("receive")
+        if order.status == status.COMPLETED and self.get_review(order) is None:
+            actions.append("review")
         return actions
