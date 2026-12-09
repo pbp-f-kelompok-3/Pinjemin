@@ -1504,3 +1504,55 @@ class DatabaseMediaStorageTest(TestCase):
         self.assertFalse(storage.exists(saved_name))
         self.assertEqual(self.client.get(storage.url(saved_name)).status_code, 404)
 
+
+class BarangAdminDeleteTest(TestCase):
+    def test_superuser_can_delete_barang_with_protected_orders_and_payments(self):
+        from transaksi.models import Pembayaran
+
+        superuser = User.objects.create_superuser(
+            username='admin-test', email='admin@ui.ac.id', password='password123'
+        )
+        owner = User.objects.create_user(username='owner-adm', password='password123')
+        borrower = User.objects.create_user(username='borrower-adm', password='password123')
+        cat = Category.objects.create(name='Admin Test Cat')
+        loc = Lokasi.objects.create(nama_area='Area UI', short_label='UI', patokan='Depan')
+        item = Barang.objects.create(
+            pemilik=owner,
+            nama_barang='Barang Uji Admin',
+            foto_utama='barang/fotos/test.png',
+            deskripsi='Kondisi baik',
+            kategori=cat,
+            jenis_penawaran='sewa',
+            tarif_per_hari=10000,
+            lokasi=loc,
+        )
+        now = timezone.now()
+        order = Pesanan.objects.create(
+            pemilik=owner,
+            peminjam=borrower,
+            barang=item,
+            mulai=now,
+            selesai=now + timedelta(days=1),
+            durasi=1,
+            nama_barang=item.nama_barang,
+            total=10000,
+            status=Pesanan.Status.CONFIRMED,
+        )
+        Pembayaran.objects.create(pesanan=order, jumlah=10000, status='settlement')
+
+        # Regular user protection still holds.
+        self.assertFalse(item.can_be_deleted())
+
+        # Superuser in Django Admin can view confirmation and delete cleanly.
+        self.client.force_login(superuser)
+        delete_url = reverse('admin:barang_barang_delete', args=[item.pk])
+        confirm_page = self.client.get(delete_url)
+        self.assertEqual(confirm_page.status_code, 200)
+        self.assertNotContains(confirm_page, 'protected related objects')
+
+        response = self.client.post(delete_url, {'post': 'yes'})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Barang.objects.filter(pk=item.pk).exists())
+        self.assertFalse(Pesanan.objects.filter(pk=order.pk).exists())
+        self.assertFalse(Pembayaran.objects.filter(pesanan_id=order.pk).exists())
+
