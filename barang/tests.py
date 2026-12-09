@@ -654,7 +654,26 @@ class PublicCatalogAPITest(TestCase):
             detail = self.client.get(self.detail_url(item.pk))
             self.assertEqual(detail.status_code, 200)
             self.assertIsNone(row.pop('pemilik_nama_singkat'))
-            self.assertEqual(detail.json(), {**row, 'deskripsi': item.deskripsi, 'pemilik_nama': None, 'pemilik': None})
+            expected_map = (
+                {
+                    'label': None,
+                    'latitude': -6.123,
+                    'longitude': 106.123,
+                    'is_approximate': True,
+                }
+                if item.pk == self.free.pk
+                else None
+            )
+            self.assertEqual(
+                detail.json(),
+                {
+                    **row,
+                    'deskripsi': item.deskripsi,
+                    'pemilik_nama': None,
+                    'pemilik': None,
+                    'lokasi_peta': expected_map,
+                },
+            )
 
     def test_pickup_area_requires_exact_seed_pair_without_owner_or_snapshot(self):
         cases = [
@@ -681,7 +700,16 @@ class PublicCatalogAPITest(TestCase):
                 self.assertEqual(row['area_penjemputan'], expected)
                 detail = self.client.get(self.detail_url(self.rental.pk)).json()
                 self.assertIsNone(row.pop('pemilik_nama_singkat'))
-                self.assertEqual(detail, {**row, 'deskripsi': self.rental.deskripsi, 'pemilik_nama': None, 'pemilik': None})
+                self.assertEqual(
+                    detail,
+                    {
+                        **row,
+                        'deskripsi': self.rental.deskripsi,
+                        'pemilik_nama': None,
+                        'pemilik': None,
+                        'lokasi_peta': None,
+                    },
+                )
 
     def test_list_formats_only_the_eligible_sso_name_without_reputation_queries(self):
         self.owner.email = 'private@example.test'
@@ -889,7 +917,7 @@ class PublicCatalogAPITest(TestCase):
             bio='Private bio', location='Private profile location', photo='profile_photos/private.jpg',
         )
         guest = self.client.get(self.detail_url(self.rental.pk))
-        self.assertEqual(set(guest.json()), self.fields | {'deskripsi', 'pemilik_nama', 'pemilik'})
+        self.assertEqual(set(guest.json()), self.fields | {'deskripsi', 'pemilik_nama', 'pemilik', 'lokasi_peta'})
         self.assertIsNone(guest.json()['pemilik_nama'])
         self.assertEqual(guest.json()['pemilik'], {
             'nama': 'Nama dari SSO', 'foto_url': None, 'rating': None, 'jumlah_ulasan': 0,
@@ -907,6 +935,28 @@ class PublicCatalogAPITest(TestCase):
         Profile.objects.create(user=self.owner, full_name='  ', is_onboarded=True, npm='2506620210')
         summary = self.client.get(self.detail_url(self.rental.pk)).json()['pemilik']
         self.assertEqual(summary['nama'], 'Pemilik barang')
+
+    def test_detail_lokasi_peta_rounds_coordinates_and_preserves_privacy(self):
+        seed_with_coords = Lokasi.objects.create(
+            nama_area='Area Kutek UI (Kukusan Teknik)',
+            short_label='Kutek UI',
+            latitude=Decimal('-6.364789'),
+            longitude=Decimal('106.824612'),
+        )
+        Barang.objects.filter(pk=self.rental.pk).update(lokasi=seed_with_coords)
+        detail = self.client.get(self.detail_url(self.rental.pk))
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(
+            detail.json()['lokasi_peta'],
+            {
+                'label': 'Kutek UI',
+                'latitude': -6.365,
+                'longitude': 106.825,
+                'is_approximate': True,
+            },
+        )
+        self.assertNotContains(detail, '-6.364789')
+        self.assertNotContains(detail, '106.824612')
 
     def test_detail_omits_summary_for_non_onboarded_or_deactivated_profile(self):
         profile = Profile.objects.create(user=self.owner, full_name='Nama dari SSO')

@@ -90,6 +90,7 @@ class CatalogDetailSerializer(CatalogItemSerializer):
     deskripsi = serializers.CharField()
     pemilik_nama = serializers.SerializerMethodField()
     pemilik = serializers.SerializerMethodField()
+    lokasi_peta = serializers.SerializerMethodField()
 
     def get_pemilik_nama(self, item):
         return None
@@ -104,6 +105,17 @@ class CatalogDetailSerializer(CatalogItemSerializer):
             'foto_url': _public_owner_photo_url(profile),
             'rating': reputation['rating'],
             'jumlah_ulasan': reputation['review_count'],
+        }
+
+    def get_lokasi_peta(self, item):
+        location = item.lokasi
+        if location is None or location.latitude is None or location.longitude is None:
+            return None
+        return {
+            'label': public_pickup_area(location),
+            'latitude': round(float(location.latitude), 3),
+            'longitude': round(float(location.longitude), 3),
+            'is_approximate': True,
         }
 
 
