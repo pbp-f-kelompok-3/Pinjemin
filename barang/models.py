@@ -225,3 +225,18 @@ class Barang(models.Model):
 
     def __str__(self):
         return f"{self.nama_barang} ({self.get_jenis_penawaran_display()})"
+
+
+class UploadedMedia(models.Model):
+    """Penyimpanan media upload persisten di database agar foto tidak terhapus saat container PWS redeploy."""
+    name = models.CharField(max_length=255, unique=True, db_index=True)
+    content_type = models.CharField(max_length=100, default='application/octet-stream')
+    data = models.BinaryField()
+    size = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return self.name

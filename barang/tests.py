@@ -1476,3 +1476,31 @@ class Phase56ReturnAndReviewTest(TestCase):
         self.assertContains(response, "Lihat Profil")
         self.assertContains(response, reverse('accounts:profile_public', args=[self.owner_profile.pk]))
 
+
+class DatabaseMediaStorageTest(TestCase):
+    def test_saves_serves_and_deletes_uploaded_media_from_database(self):
+        from django.core.files.base import ContentFile
+        from .storage import DatabaseMediaStorage
+
+        storage = DatabaseMediaStorage()
+        payload = b'\x89PNG\r\n\x1a\nfake-image-bytes'
+        saved_name = storage.save('barang/fotos/2026/12/sample.png', ContentFile(payload))
+
+        self.assertEqual(saved_name, 'barang/fotos/2026/12/sample.png')
+        self.assertTrue(storage.exists(saved_name))
+        self.assertEqual(storage.size(saved_name), len(payload))
+        self.assertEqual(storage.url(saved_name), '/media/barang/fotos/2026/12/sample.png')
+
+        with storage.open(saved_name, 'rb') as stored_file:
+            self.assertEqual(stored_file.read(), payload)
+
+        response = self.client.get(storage.url(saved_name))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, payload)
+        self.assertEqual(response['Content-Type'], 'image/png')
+        self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
+
+        storage.delete(saved_name)
+        self.assertFalse(storage.exists(saved_name))
+        self.assertEqual(self.client.get(storage.url(saved_name)).status_code, 404)
+

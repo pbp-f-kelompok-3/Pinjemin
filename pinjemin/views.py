@@ -1,13 +1,24 @@
 from django.conf import settings
+from django.http import Http404, HttpResponse
 from django.shortcuts import render
 from django.views.static import serve as serve_media_file
 
+from barang.models import UploadedMedia
 from barang.services import filter_public_catalog, parse_catalog_filters
 from categories.models import Category
 
 
 def uploaded_media(request, path):
-    """Serve public uploads (barang/profile photos) from MEDIA_ROOT on PWS."""
+    """Serve public uploads (barang/profile photos) from DB storage or MEDIA_ROOT on PWS."""
+    normalized = path.replace('\\', '/').lstrip('/')
+    if not normalized or '..' in normalized.split('/'):
+        raise Http404("Media tidak ditemukan.")
+    record = UploadedMedia.objects.filter(name=normalized).first()
+    if record is not None:
+        response = HttpResponse(bytes(record.data), content_type=record.content_type)
+        response['Cache-Control'] = 'public, max-age=86400'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
     return serve_media_file(request, path, document_root=settings.MEDIA_ROOT)
 
 
